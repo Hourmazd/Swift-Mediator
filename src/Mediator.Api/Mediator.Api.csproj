@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <ProjectReference Include="..\Mediator.Core\Mediator.Core.csproj" />
+    <ProjectReference Include="..\Mediator.Infrastructure\Mediator.Infrastructure.csproj" />
+  </ItemGroup>
+</Project>
