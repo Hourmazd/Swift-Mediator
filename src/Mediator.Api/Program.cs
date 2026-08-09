@@ -9,9 +9,11 @@ using Mediator.Core.Correlator;
 using Mediator.Core.Domain;
 using Mediator.Core.Extractors;
 using Mediator.Core.Validation;
+using Mediator.Infrastructure.Backplane;
 using Mediator.Infrastructure.Bus;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
+using StackExchange.Redis;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -20,9 +22,31 @@ builder.Services.AddOptions<MediatorOptions>()
     .ValidateDataAnnotations()
     .ValidateOnStart();
 
+builder.Services.AddOptions<BackplaneOptions>()
+    .BindConfiguration(BackplaneOptions.Section);
+
 builder.Services.AddSingleton<IMessageBus, InMemoryMessageBus>();
-builder.Services.AddSingleton<ICompletionBackplane, InProcessCompletionBackplane>();
 builder.Services.AddSingleton<IRequestReplyCorrelator, RequestReplyCorrelator>();
+
+var backplaneProvider = builder.Configuration.GetValue<BackplaneProvider>(
+    $"{BackplaneOptions.Section}:{nameof(BackplaneOptions.Provider)}");
+
+if (backplaneProvider == BackplaneProvider.Redis)
+{
+    var connStr = builder.Configuration.GetValue<string>(
+        $"{BackplaneOptions.Section}:{nameof(BackplaneOptions.ConnectionString)}")
+        ?? "localhost:6379";
+    var channel = builder.Configuration.GetValue<string>(
+        $"{BackplaneOptions.Section}:{nameof(BackplaneOptions.Channel)}")
+        ?? "mediator:completions";
+    builder.Services.AddSingleton<IConnectionMultiplexer>(_ => ConnectionMultiplexer.Connect(connStr));
+    builder.Services.AddSingleton<ICompletionBackplane>(sp =>
+        new RedisCompletionBackplane(sp.GetRequiredService<IConnectionMultiplexer>(), channel));
+}
+else
+{
+    builder.Services.AddSingleton<ICompletionBackplane, InProcessCompletionBackplane>();
+}
 builder.Services.AddSingleton<IUetrExtractor, MxUetrExtractor>();
 builder.Services.AddHostedService<CaptureService>();
 
