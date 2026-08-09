@@ -1,0 +1,6 @@
+<Project>
+  <!-- Suppress CA1707 (underscores in names) for test projects; Method_When_Then is idiomatic. -->
+  <PropertyGroup Condition="'$(IsTestProject)' == 'true'">
+    <NoWarn>$(NoWarn);CA1707</NoWarn>
+  </PropertyGroup>
+</Project>
