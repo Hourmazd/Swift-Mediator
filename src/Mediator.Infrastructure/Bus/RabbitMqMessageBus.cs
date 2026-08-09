@@ -14,9 +14,11 @@ public sealed class RabbitMqMessageBus : IMessageBus
 
     private IConnection? _connection;
     private IChannel? _publishChannel;
+    private volatile bool _isConnected;
 
     public string InjectDestination => _injectQueue;
     public string CaptureDestination => _captureQueue;
+    public bool IsReady => _isConnected;
 
     public RabbitMqMessageBus(string connectionString, string injectQueue, string captureQueue)
     {
@@ -34,6 +36,20 @@ public sealed class RabbitMqMessageBus : IMessageBus
         };
 
         _connection = await factory.CreateConnectionAsync(cancellationToken).ConfigureAwait(false);
+
+        _connection.ConnectionShutdownAsync += (_, _) =>
+        {
+            _isConnected = false;
+            return Task.CompletedTask;
+        };
+
+        _connection.RecoverySucceededAsync += (_, _) =>
+        {
+            _isConnected = true;
+            return Task.CompletedTask;
+        };
+
+        _isConnected = true;
 
         _publishChannel = await _connection.CreateChannelAsync(
             new CreateChannelOptions(
@@ -118,6 +134,7 @@ public sealed class RabbitMqMessageBus : IMessageBus
 
     public async ValueTask DisposeAsync()
     {
+        _isConnected = false;
         _publishLock.Dispose();
         if (_publishChannel is not null)
             await _publishChannel.DisposeAsync().ConfigureAwait(false);

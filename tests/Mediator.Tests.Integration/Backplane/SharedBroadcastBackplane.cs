@@ -6,6 +6,8 @@ namespace Mediator.Tests.Integration.Backplane;
 public sealed class SharedBroadcastBackplane : ICompletionBackplane
 {
     private readonly List<Func<CompletionMessage, Task>> _handlers = new();
+
+    public bool IsReady => true;
     private readonly object _lock = new();
 
     public Task SubscribeAsync(Func<CompletionMessage, Task> handler, CancellationToken cancellationToken = default)

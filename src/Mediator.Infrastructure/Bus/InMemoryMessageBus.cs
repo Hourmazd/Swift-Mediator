@@ -18,6 +18,8 @@ public sealed class InMemoryMessageBus : IMessageBus
 
     public string CaptureDestination => "memory://capture";
 
+    public bool IsReady => true;
+
     public InMemoryMessageBus(int channelCapacity = 10_000)
     {
         var options = new BoundedChannelOptions(channelCapacity)

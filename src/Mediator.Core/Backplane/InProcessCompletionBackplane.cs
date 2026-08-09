@@ -7,6 +7,8 @@ public sealed class InProcessCompletionBackplane : ICompletionBackplane
 {
     private volatile Func<CompletionMessage, Task>? _handler;
 
+    public bool IsReady => true;
+
     public Task SubscribeAsync(Func<CompletionMessage, Task> handler, CancellationToken cancellationToken = default)
     {
         _handler = handler;

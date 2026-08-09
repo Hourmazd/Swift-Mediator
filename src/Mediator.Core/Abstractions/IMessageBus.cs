@@ -8,6 +8,8 @@ public interface IMessageBus : IAsyncDisposable
 
     string CaptureDestination { get; }
 
+    bool IsReady { get; }
+
     ValueTask PublishAsync(BusMessage message, CancellationToken cancellationToken = default);
 
     Task StartCaptureConsumerAsync(

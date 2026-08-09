@@ -8,12 +8,16 @@ namespace Mediator.Infrastructure.Backplane;
 
 public sealed class RedisCompletionBackplane : ICompletionBackplane
 {
+    private readonly IConnectionMultiplexer _multiplexer;
     private readonly ISubscriber _subscriber;
     private readonly RedisChannel _channel;
     private volatile Func<CompletionMessage, Task>? _handler;
 
+    public bool IsReady => _multiplexer.IsConnected;
+
     public RedisCompletionBackplane(IConnectionMultiplexer redis, string channel = "mediator:completions")
     {
+        _multiplexer = redis;
         _subscriber = redis.GetSubscriber();
         _channel = RedisChannel.Literal(channel);
     }

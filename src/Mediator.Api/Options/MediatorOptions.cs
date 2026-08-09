@@ -14,4 +14,7 @@ public sealed class MediatorOptions
 
     [Range(1, 100_000)]
     public int MaxPendingRequests { get; set; } = 10_000;
+
+    [Range(0, 120_000)]
+    public int ShutdownDrainTimeoutMs { get; set; } = 30_000;
 }

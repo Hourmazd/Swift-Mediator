@@ -64,6 +64,9 @@ else
 builder.Services.AddSingleton<IUetrExtractor, MxUetrExtractor>();
 builder.Services.AddHostedService<CaptureService>();
 
+builder.Services.AddSingleton<ShutdownSignal>();
+builder.Services.AddHostedService<GracefulShutdownService>();
+
 builder.Services.AddHealthChecks()
     .AddCheck<ReadinessHealthCheck>("readiness");
 
@@ -83,6 +86,8 @@ app.MapPost("/v1/messages", async (
     HttpContext httpContext,
     IRequestReplyCorrelator correlator,
     IMessageBus bus,
+    ICompletionBackplane backplane,
+    ShutdownSignal shutdownSignal,
     IOptions<MediatorOptions> opts,
     CancellationToken ct) =>
 {
@@ -95,6 +100,16 @@ app.MapPost("/v1/messages", async (
         return Results.Problem(
             detail: "Payload is required.",
             statusCode: StatusCodes.Status400BadRequest);
+
+    if (shutdownSignal.IsShuttingDown)
+        return Results.Problem(
+            detail: "Server shutting down.",
+            statusCode: StatusCodes.Status503ServiceUnavailable);
+
+    if (!bus.IsReady || !backplane.IsReady)
+        return Results.Problem(
+            detail: "Bus or backplane unavailable.",
+            statusCode: StatusCodes.Status503ServiceUnavailable);
 
     var options = opts.Value;
 
