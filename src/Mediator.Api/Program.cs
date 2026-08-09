@@ -22,6 +22,9 @@ using OpenTelemetry.Trace;
 using Serilog;
 using StackExchange.Redis;
 
+var minThreads = Math.Max(32, Environment.ProcessorCount * 8);
+ThreadPool.SetMinThreads(minThreads, minThreads);
+
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Host.UseSerilog((ctx, lc) => lc

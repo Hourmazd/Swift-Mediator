@@ -1,0 +1,27 @@
+# KEDA ScaledObject — replaces hpa.yaml when KEDA is installed.
+# Scales on both CPU and incoming RPS (rate(mediator_requests_started_total[1m])).
+# Target: 5 000 RPS per pod → at 10 000 RPS aggregate we hold 2 pods; at 40 000 RPS we scale to 8.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: swift-mediator-scaledobject
+  labels:
+    app: swift-mediator
+spec:
+  scaleTargetRef:
+    name: swift-mediator
+  minReplicaCount: 2
+  maxReplicaCount: 20
+  cooldownPeriod: 120
+  triggers:
+  - type: cpu
+    metricType: Utilization
+    metadata:
+      value: "60"
+  - type: prometheus
+    metadata:
+      serverAddress: http://prometheus:9090
+      metricName: mediator_rps
+      query: >
+        sum(rate(mediator_requests_started_total[1m]))
+      threshold: "5000"

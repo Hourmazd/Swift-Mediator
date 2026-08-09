@@ -1,0 +1,15 @@
+**/.git
+**/.gitignore
+**/.vs
+**/.vscode
+**/obj
+**/bin
+**/*.user
+**/TestResults
+tests/
+k8s/
+*.md
+!README.md
+Dockerfile*
+docker-compose*
+*.pdf

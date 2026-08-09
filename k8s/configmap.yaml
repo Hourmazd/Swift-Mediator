@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: swift-mediator-config
+  labels:
+    app: swift-mediator
+data:
+  Bus__Provider: "RabbitMq"
+  Bus__InjectQueue: "mediator.inject"
+  Bus__CaptureQueue: "mediator.capture"
+  Backplane__Provider: "Redis"
+  Backplane__Channel: "mediator:completions"
+  Mediator__DefaultTimeoutMs: "30000"
+  Mediator__MaxTimeoutMs: "60000"
+  Mediator__MaxPendingRequests: "50000"
+  # Redis connection string (non-sensitive part) — set the password in the Secret.
+  # Backplane__ConnectionString is kept in the Secret alongside Bus__ConnectionString.
