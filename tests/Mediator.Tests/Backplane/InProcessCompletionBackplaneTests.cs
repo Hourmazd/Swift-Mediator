@@ -5,11 +5,6 @@ using Xunit;
 
 namespace Mediator.Tests.Backplane;
 
-/// <summary>
-/// Unit tests for <see cref="InProcessCompletionBackplane"/>, verifying handler
-/// registration, message delivery, no-subscriber safety, handler replacement, and
-/// end-to-end integration with <see cref="Mediator.Core.Correlator.RequestReplyCorrelator"/>.
-/// </summary>
 public sealed class InProcessCompletionBackplaneTests
 {
     private static CompletionMessage AMessage(string uetr = "e23a4928-879e-4e44-b049-59eb16361a49") =>

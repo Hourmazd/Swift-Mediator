@@ -4,11 +4,6 @@ using Xunit;
 
 namespace Mediator.Tests.Validation;
 
-/// <summary>
-/// Unit tests for <see cref="UetrValidator.TryNormalize"/>, covering UUID v4
-/// structural rules (version nibble, variant nibble), case normalisation, and
-/// rejection of null/empty/malformed inputs.
-/// </summary>
 public sealed class UetrValidatorTests
 {
     [Fact]
@@ -35,7 +30,6 @@ public sealed class UetrValidatorTests
     [InlineData("e23a4928-879e-4e44-b049-59eb16361a49")] // variant b — valid
     public void TryNormalize_AllValidVariants_ReturnsTrue(string uetr)
     {
-        // Skip the non-UUID header row
         if (!uetr.Contains('-')) return;
         UetrValidator.TryNormalize(uetr, out _).Should().BeTrue();
     }
@@ -43,7 +37,6 @@ public sealed class UetrValidatorTests
     [Fact]
     public void TryNormalize_WrongVersion_ReturnsFalse()
     {
-        // Version 3 instead of 4
         var ok = UetrValidator.TryNormalize("e23a4928-879e-3e44-b049-59eb16361a49", out _);
         ok.Should().BeFalse();
     }
@@ -51,7 +44,6 @@ public sealed class UetrValidatorTests
     [Fact]
     public void TryNormalize_WrongVariant_ReturnsFalse()
     {
-        // Variant c is out of {8,9,a,b}
         var ok = UetrValidator.TryNormalize("e23a4928-879e-4e44-c049-59eb16361a49", out _);
         ok.Should().BeFalse();
     }
@@ -59,7 +51,6 @@ public sealed class UetrValidatorTests
     [Fact]
     public void TryNormalize_UuidV1_ReturnsFalse()
     {
-        // Version 1 UUID
         var ok = UetrValidator.TryNormalize("6ba7b810-9dad-11d1-80b4-00c04fd430c8", out _);
         ok.Should().BeFalse();
     }

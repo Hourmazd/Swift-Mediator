@@ -5,12 +5,6 @@ using Xunit;
 
 namespace Mediator.Tests.Correlator;
 
-/// <summary>
-/// Unit tests for <see cref="RequestReplyCorrelator"/>, verifying the happy path,
-/// timeout and cancellation behaviour, duplicate-UETR rejection, dictionary leak
-/// prevention across all outcomes, concurrent completion races, and 10 k concurrent
-/// pending requests without deadlock.
-/// </summary>
 public sealed class RequestReplyCorrelatorTests
 {
     private static readonly TimeSpan LongTimeout = TimeSpan.FromSeconds(10);
@@ -18,8 +12,6 @@ public sealed class RequestReplyCorrelatorTests
 
     private static CapturedReply Reply(string uetr = "e23a4928-879e-4e44-b049-59eb16361a49") =>
         new(uetr, ReadOnlyMemory<byte>.Empty, 0L);
-
-    // ── Happy path ────────────────────────────────────────────────────────────
 
     [Fact]
     public async Task RegisterAsync_WhenCompleted_ReturnsCapturedReply()
@@ -48,8 +40,6 @@ public sealed class RequestReplyCorrelatorTests
         sut.PendingCount.Should().Be(0);
     }
 
-    // ── Timeout ───────────────────────────────────────────────────────────────
-
     [Fact]
     public async Task RegisterAsync_WhenTimedOut_ThrowsOperationCanceledException()
     {
@@ -71,8 +61,6 @@ public sealed class RequestReplyCorrelatorTests
 
         sut.PendingCount.Should().Be(0);
     }
-
-    // ── Caller cancellation ───────────────────────────────────────────────────
 
     [Fact]
     public async Task RegisterAsync_WhenCallerCancels_ThrowsOperationCanceledException()
@@ -115,8 +103,6 @@ public sealed class RequestReplyCorrelatorTests
         sut.PendingCount.Should().Be(0);
     }
 
-    // ── TryComplete edge cases ────────────────────────────────────────────────
-
     [Fact]
     public void TryComplete_UnknownUetr_ReturnsFalse()
     {
@@ -138,8 +124,6 @@ public sealed class RequestReplyCorrelatorTests
         sut.TryComplete(uetr, Reply(uetr)).Should().BeFalse();
     }
 
-    // ── Duplicate registration ────────────────────────────────────────────────
-
     [Fact]
     public async Task RegisterAsync_DuplicateUetr_ThrowsInvalidOperationException()
     {
@@ -152,12 +136,9 @@ public sealed class RequestReplyCorrelatorTests
         Func<Task> act = () => sut.RegisterAsync(uetr, LongTimeout);
         await act.Should().ThrowAsync<InvalidOperationException>();
 
-        // Clean up the first registration
         cts.Cancel();
         try { await first; } catch (OperationCanceledException) { }
     }
-
-    // ── Concurrent completion race ────────────────────────────────────────────
 
     [Fact]
     public async Task TryComplete_ConcurrentRace_ExactlyOneSucceeds()
@@ -176,8 +157,6 @@ public sealed class RequestReplyCorrelatorTests
         await task;
         sut.PendingCount.Should().Be(0);
     }
-
-    // ── 10k concurrent ────────────────────────────────────────────────────────
 
     [Fact]
     public async Task RegisterAsync_TenThousandConcurrent_AllCompleteNoDeadlock()

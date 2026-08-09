@@ -6,11 +6,6 @@ using Xunit;
 
 namespace Mediator.Tests.Extractors;
 
-/// <summary>
-/// Unit tests for <see cref="MxUetrExtractor"/>, covering namespace-qualified and
-/// namespace-prefixed ISO 20022 documents, multiple message-type namespaces, case
-/// normalisation, malformed XML, and wrong-format rejection.
-/// </summary>
 public sealed class MxUetrExtractorTests
 {
     private const string ValidUetr = "e23a4928-879e-4e44-b049-59eb16361a49";
