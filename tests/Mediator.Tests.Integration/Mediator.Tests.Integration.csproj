@@ -8,6 +8,7 @@
     <ProjectReference Include="..\..\src\Mediator.Api\Mediator.Api.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="IBMXMSDotnetClient" Version="9.*" />
     <PackageReference Include="coverlet.collector" Version="10.0.1">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>

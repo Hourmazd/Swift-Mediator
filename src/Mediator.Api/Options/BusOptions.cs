@@ -17,4 +17,5 @@ public enum BusProvider
 {
     InMemory,
     RabbitMq,
+    IbmMq,
 }

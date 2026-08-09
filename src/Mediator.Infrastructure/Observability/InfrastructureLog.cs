@@ -9,4 +9,10 @@ internal static partial class InfrastructureLog
 
     [LoggerMessage(11, LogLevel.Information, "RabbitMQ connection recovered")]
     internal static partial void RabbitMqConnectionRecovered(ILogger logger);
+
+    [LoggerMessage(12, LogLevel.Warning, "IBM MQ connection lost")]
+    internal static partial void IbmMqConnectionLost(ILogger logger);
+
+    [LoggerMessage(13, LogLevel.Information, "IBM MQ connection recovered")]
+    internal static partial void IbmMqConnectionRecovered(ILogger logger);
 }

@@ -58,6 +58,21 @@ if (busProvider == BusProvider.RabbitMq)
     builder.Services.AddSingleton<IMessageBus>(sp => sp.GetRequiredService<RabbitMqMessageBus>());
     builder.Services.AddHostedService<RabbitMqBusInitializer>();
 }
+else if (busProvider == BusProvider.IbmMq)
+{
+    var busOpts = builder.Configuration.GetSection(BusOptions.Section).Get<BusOptions>() ?? new BusOptions();
+    var ibmOpts = builder.Configuration.GetSection(IbmMqOptions.Section).Get<IbmMqOptions>() ?? new IbmMqOptions();
+    builder.Services.AddSingleton(sp =>
+        new IbmMqMessageBus(
+            ibmOpts.Host, ibmOpts.Port, ibmOpts.Channel, ibmOpts.QueueManager,
+            ibmOpts.UserId, ibmOpts.Password,
+            busOpts.InjectQueue, busOpts.CaptureQueue,
+            ibmOpts.CaptureSessionCount,
+            sp.GetRequiredService<MediatorMetrics>(),
+            sp.GetRequiredService<ILogger<IbmMqMessageBus>>()));
+    builder.Services.AddSingleton<IMessageBus>(sp => sp.GetRequiredService<IbmMqMessageBus>());
+    builder.Services.AddHostedService<IbmMqBusInitializer>();
+}
 else
 {
     builder.Services.AddSingleton<IMessageBus, InMemoryMessageBus>();
