@@ -25,7 +25,21 @@ builder.Services.AddOptions<MediatorOptions>()
 builder.Services.AddOptions<BackplaneOptions>()
     .BindConfiguration(BackplaneOptions.Section);
 
-builder.Services.AddSingleton<IMessageBus, InMemoryMessageBus>();
+var busProvider = builder.Configuration.GetValue<BusProvider>(
+    $"{BusOptions.Section}:{nameof(BusOptions.Provider)}");
+
+if (busProvider == BusProvider.RabbitMq)
+{
+    var busOpts = builder.Configuration.GetSection(BusOptions.Section).Get<BusOptions>() ?? new BusOptions();
+    builder.Services.AddSingleton(
+        new RabbitMqMessageBus(busOpts.ConnectionString, busOpts.InjectQueue, busOpts.CaptureQueue));
+    builder.Services.AddSingleton<IMessageBus>(sp => sp.GetRequiredService<RabbitMqMessageBus>());
+    builder.Services.AddHostedService<RabbitMqBusInitializer>();
+}
+else
+{
+    builder.Services.AddSingleton<IMessageBus, InMemoryMessageBus>();
+}
 builder.Services.AddSingleton<IRequestReplyCorrelator, RequestReplyCorrelator>();
 
 var backplaneProvider = builder.Configuration.GetValue<BackplaneProvider>(

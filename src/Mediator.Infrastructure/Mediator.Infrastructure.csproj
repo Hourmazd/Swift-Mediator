@@ -3,6 +3,7 @@
     <ProjectReference Include="..\Mediator.Core\Mediator.Core.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="RabbitMQ.Client" Version="7.*" />
     <PackageReference Include="StackExchange.Redis" Version="2.8.*" />
   </ItemGroup>
 </Project>

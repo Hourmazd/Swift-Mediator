@@ -1,0 +1,127 @@
+using Mediator.Core.Abstractions;
+using Mediator.Core.Domain;
+using RabbitMQ.Client;
+using RabbitMQ.Client.Events;
+
+namespace Mediator.Infrastructure.Bus;
+
+public sealed class RabbitMqMessageBus : IMessageBus
+{
+    private readonly string _connectionString;
+    private readonly string _injectQueue;
+    private readonly string _captureQueue;
+    private readonly SemaphoreSlim _publishLock = new(1, 1);
+
+    private IConnection? _connection;
+    private IChannel? _publishChannel;
+
+    public string InjectDestination => _injectQueue;
+    public string CaptureDestination => _captureQueue;
+
+    public RabbitMqMessageBus(string connectionString, string injectQueue, string captureQueue)
+    {
+        _connectionString = connectionString;
+        _injectQueue = injectQueue;
+        _captureQueue = captureQueue;
+    }
+
+    public async Task InitializeAsync(CancellationToken cancellationToken)
+    {
+        var factory = new ConnectionFactory
+        {
+            Uri = new Uri(_connectionString),
+            AutomaticRecoveryEnabled = true,
+        };
+
+        _connection = await factory.CreateConnectionAsync(cancellationToken).ConfigureAwait(false);
+
+        _publishChannel = await _connection.CreateChannelAsync(
+            new CreateChannelOptions(
+                publisherConfirmationsEnabled: true,
+                publisherConfirmationTrackingEnabled: true),
+            cancellationToken).ConfigureAwait(false);
+
+        await _publishChannel.QueueDeclareAsync(
+            _injectQueue, durable: true, exclusive: false, autoDelete: false,
+            arguments: null, noWait: false, passive: false,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        await _publishChannel.QueueDeclareAsync(
+            _captureQueue, durable: true, exclusive: false, autoDelete: false,
+            arguments: null, noWait: false, passive: false,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    public async ValueTask PublishAsync(BusMessage message, CancellationToken cancellationToken = default)
+    {
+        await _publishLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await _publishChannel!.BasicPublishAsync(
+                exchange: string.Empty,
+                routingKey: _injectQueue,
+                mandatory: false,
+                basicProperties: new BasicProperties { DeliveryMode = DeliveryModes.Persistent },
+                body: message.Body,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _publishLock.Release();
+        }
+    }
+
+    public async Task StartCaptureConsumerAsync(
+        Func<BusMessage, CancellationToken, Task> handler,
+        CancellationToken cancellationToken = default)
+    {
+        var channel = await _connection!.CreateChannelAsync(
+            new CreateChannelOptions(
+                publisherConfirmationsEnabled: false,
+                publisherConfirmationTrackingEnabled: false),
+            cancellationToken).ConfigureAwait(false);
+
+        await channel.BasicQosAsync(
+            prefetchSize: 0, prefetchCount: 100, global: false,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        var consumer = new AsyncEventingBasicConsumer(channel);
+        consumer.ReceivedAsync += async (_, ea) =>
+        {
+            var msg = new BusMessage(ea.Body.ToArray(), MessageFormat.Mx);
+            try
+            {
+                await handler(msg, cancellationToken).ConfigureAwait(false);
+                await channel.BasicAckAsync(ea.DeliveryTag, multiple: false, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch
+            {
+                await channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: true, CancellationToken.None).ConfigureAwait(false);
+            }
+        };
+
+        await channel.BasicConsumeAsync(
+            _captureQueue, autoAck: false, consumerTag: string.Empty,
+            noLocal: false, exclusive: false, arguments: null,
+            consumer: consumer, cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        try
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            await channel.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _publishLock.Dispose();
+        if (_publishChannel is not null)
+            await _publishChannel.DisposeAsync().ConfigureAwait(false);
+        if (_connection is not null)
+            await _connection.DisposeAsync().ConfigureAwait(false);
+    }
+}
