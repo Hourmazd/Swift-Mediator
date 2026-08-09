@@ -4,6 +4,11 @@ using Xunit;
 
 namespace Mediator.Tests.Validation;
 
+/// <summary>
+/// Unit tests for <see cref="UetrValidator.TryNormalize"/>, covering UUID v4
+/// structural rules (version nibble, variant nibble), case normalisation, and
+/// rejection of null/empty/malformed inputs.
+/// </summary>
 public sealed class UetrValidatorTests
 {
     [Fact]

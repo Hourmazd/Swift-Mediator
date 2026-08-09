@@ -6,6 +6,11 @@ using Xunit;
 
 namespace Mediator.Tests.Extractors;
 
+/// <summary>
+/// Unit tests for <see cref="MtUetrExtractor"/>, covering Field 121 extraction from
+/// representative MT block structures, case normalisation, malformed inputs, and
+/// wrong-format rejection.
+/// </summary>
 public sealed class MtUetrExtractorTests
 {
     private const string ValidUetr = "e23a4928-879e-4e44-b049-59eb16361a49";
