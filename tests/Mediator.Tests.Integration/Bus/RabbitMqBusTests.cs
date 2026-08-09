@@ -1,8 +1,11 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using FluentAssertions;
+using Mediator.Core.Correlator;
 using Mediator.Core.Domain;
+using Mediator.Core.Observability;
 using Mediator.Infrastructure.Bus;
+using Microsoft.Extensions.Logging.Abstractions;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
 using Xunit;
@@ -18,6 +21,7 @@ public sealed class RabbitMqBusTests : IAsyncLifetime
     private readonly string _captureQueue = $"test.capture.{Guid.NewGuid():N}";
 
     private RabbitMqMessageBus? _bus;
+    private MediatorMetrics? _metrics;
     private bool _available;
 
     public async Task InitializeAsync()
@@ -26,7 +30,10 @@ public sealed class RabbitMqBusTests : IAsyncLifetime
         if (!_available)
             return;
 
-        _bus = new RabbitMqMessageBus(ConnectionString, _injectQueue, _captureQueue);
+        _metrics = new MediatorMetrics(new RequestReplyCorrelator());
+        _bus = new RabbitMqMessageBus(
+            ConnectionString, _injectQueue, _captureQueue,
+            _metrics, NullLogger<RabbitMqMessageBus>.Instance);
         await _bus.InitializeAsync(CancellationToken.None);
     }
 
@@ -34,6 +41,7 @@ public sealed class RabbitMqBusTests : IAsyncLifetime
     {
         if (_bus is not null)
             await _bus.DisposeAsync();
+        _metrics?.Dispose();
     }
 
     [Fact]

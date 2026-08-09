@@ -1,5 +1,8 @@
 using Mediator.Core.Abstractions;
 using Mediator.Core.Domain;
+using Mediator.Core.Observability;
+using Mediator.Infrastructure.Observability;
+using Microsoft.Extensions.Logging;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
 
@@ -10,6 +13,8 @@ public sealed class RabbitMqMessageBus : IMessageBus
     private readonly string _connectionString;
     private readonly string _injectQueue;
     private readonly string _captureQueue;
+    private readonly MediatorMetrics _metrics;
+    private readonly ILogger<RabbitMqMessageBus> _logger;
     private readonly SemaphoreSlim _publishLock = new(1, 1);
 
     private IConnection? _connection;
@@ -20,11 +25,18 @@ public sealed class RabbitMqMessageBus : IMessageBus
     public string CaptureDestination => _captureQueue;
     public bool IsReady => _isConnected;
 
-    public RabbitMqMessageBus(string connectionString, string injectQueue, string captureQueue)
+    public RabbitMqMessageBus(
+        string connectionString,
+        string injectQueue,
+        string captureQueue,
+        MediatorMetrics metrics,
+        ILogger<RabbitMqMessageBus> logger)
     {
         _connectionString = connectionString;
         _injectQueue = injectQueue;
         _captureQueue = captureQueue;
+        _metrics = metrics;
+        _logger = logger;
     }
 
     public async Task InitializeAsync(CancellationToken cancellationToken)
@@ -40,12 +52,15 @@ public sealed class RabbitMqMessageBus : IMessageBus
         _connection.ConnectionShutdownAsync += (_, _) =>
         {
             _isConnected = false;
+            InfrastructureLog.RabbitMqConnectionLost(_logger);
             return Task.CompletedTask;
         };
 
         _connection.RecoverySucceededAsync += (_, _) =>
         {
             _isConnected = true;
+            _metrics.BusReconnects.Add(1);
+            InfrastructureLog.RabbitMqConnectionRecovered(_logger);
             return Task.CompletedTask;
         };
 

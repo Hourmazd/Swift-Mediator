@@ -1,5 +1,8 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
+using Mediator.Api;
+using Mediator.Api.Observability;
 using Mediator.Api.Options;
 using Mediator.Api.Serialization;
 using Mediator.Api.Services;
@@ -8,14 +11,24 @@ using Mediator.Core.Backplane;
 using Mediator.Core.Correlator;
 using Mediator.Core.Domain;
 using Mediator.Core.Extractors;
+using Mediator.Core.Observability;
 using Mediator.Core.Validation;
 using Mediator.Infrastructure.Backplane;
 using Mediator.Infrastructure.Bus;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Trace;
+using Serilog;
 using StackExchange.Redis;
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.Host.UseSerilog((ctx, lc) => lc
+    .ReadFrom.Configuration(ctx.Configuration)
+    .Enrich.FromLogContext()
+    .Enrich.WithProperty("InstanceId", InstanceId.Value)
+    .WriteTo.Console(formatProvider: CultureInfo.InvariantCulture));
 
 builder.Services.AddOptions<MediatorOptions>()
     .BindConfiguration(MediatorOptions.Section)
@@ -25,14 +38,20 @@ builder.Services.AddOptions<MediatorOptions>()
 builder.Services.AddOptions<BackplaneOptions>()
     .BindConfiguration(BackplaneOptions.Section);
 
+builder.Services.AddSingleton<IRequestReplyCorrelator, RequestReplyCorrelator>();
+builder.Services.AddSingleton<MediatorMetrics>();
+
 var busProvider = builder.Configuration.GetValue<BusProvider>(
     $"{BusOptions.Section}:{nameof(BusOptions.Provider)}");
 
 if (busProvider == BusProvider.RabbitMq)
 {
     var busOpts = builder.Configuration.GetSection(BusOptions.Section).Get<BusOptions>() ?? new BusOptions();
-    builder.Services.AddSingleton(
-        new RabbitMqMessageBus(busOpts.ConnectionString, busOpts.InjectQueue, busOpts.CaptureQueue));
+    builder.Services.AddSingleton(sp =>
+        new RabbitMqMessageBus(
+            busOpts.ConnectionString, busOpts.InjectQueue, busOpts.CaptureQueue,
+            sp.GetRequiredService<MediatorMetrics>(),
+            sp.GetRequiredService<ILogger<RabbitMqMessageBus>>()));
     builder.Services.AddSingleton<IMessageBus>(sp => sp.GetRequiredService<RabbitMqMessageBus>());
     builder.Services.AddHostedService<RabbitMqBusInitializer>();
 }
@@ -40,7 +59,6 @@ else
 {
     builder.Services.AddSingleton<IMessageBus, InMemoryMessageBus>();
 }
-builder.Services.AddSingleton<IRequestReplyCorrelator, RequestReplyCorrelator>();
 
 var backplaneProvider = builder.Configuration.GetValue<BackplaneProvider>(
     $"{BackplaneOptions.Section}:{nameof(BackplaneOptions.Provider)}");
@@ -61,14 +79,23 @@ else
 {
     builder.Services.AddSingleton<ICompletionBackplane, InProcessCompletionBackplane>();
 }
+
 builder.Services.AddSingleton<IUetrExtractor, MxUetrExtractor>();
 builder.Services.AddHostedService<CaptureService>();
-
 builder.Services.AddSingleton<ShutdownSignal>();
 builder.Services.AddHostedService<GracefulShutdownService>();
 
 builder.Services.AddHealthChecks()
     .AddCheck<ReadinessHealthCheck>("readiness");
+
+builder.Services.AddOpenTelemetry()
+    .WithTracing(tracing => tracing
+        .AddAspNetCoreInstrumentation()
+        .AddSource("Mediator"))
+    .WithMetrics(metrics => metrics
+        .AddMeter("Mediator")
+        .AddAspNetCoreInstrumentation()
+        .AddPrometheusExporter());
 
 builder.Services.ConfigureHttpJsonOptions(o =>
     o.SerializerOptions.TypeInfoResolverChain.Insert(0, ApiJsonContext.Default));
@@ -78,6 +105,7 @@ builder.WebHost.ConfigureKestrel(k =>
 
 var app = builder.Build();
 
+app.MapPrometheusScrapingEndpoint();
 app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
 app.MapHealthChecks("/health/ready");
 
@@ -88,7 +116,9 @@ app.MapPost("/v1/messages", async (
     IMessageBus bus,
     ICompletionBackplane backplane,
     ShutdownSignal shutdownSignal,
+    MediatorMetrics metrics,
     IOptions<MediatorOptions> opts,
+    ILogger<Program> logger,
     CancellationToken ct) =>
 {
     if (!UetrValidator.TryNormalize(request.Uetr, out var uetr))
@@ -118,6 +148,10 @@ app.MapPost("/v1/messages", async (
             detail: "Server saturated; retry later.",
             statusCode: StatusCodes.Status429TooManyRequests);
 
+    Activity.Current?.SetTag("uetr", uetr);
+    Activity.Current?.SetTag("instance.id", InstanceId.Value);
+    metrics.RequestsStarted.Add(1);
+
     var timeoutMs = request.Timeout.HasValue
         ? (int)Math.Min(request.Timeout.Value.TotalMilliseconds, options.MaxTimeoutMs)
         : options.DefaultTimeoutMs;
@@ -131,6 +165,10 @@ app.MapPost("/v1/messages", async (
             .ConfigureAwait(false);
         var reply = await replyTask.ConfigureAwait(false);
         sw.Stop();
+
+        metrics.RequestsSucceeded.Add(1);
+        metrics.RequestLatencyMs.Record(sw.Elapsed.TotalMilliseconds);
+        Activity.Current?.SetTag("outcome", "success");
 
         httpContext.Response.Headers["X-Correlation-UETR"] = reply.Uetr;
         httpContext.Response.Headers["X-Processing-Time-Ms"] = sw.ElapsedMilliseconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -148,12 +186,23 @@ app.MapPost("/v1/messages", async (
     }
     catch (OperationCanceledException)
     {
+        sw.Stop();
+        metrics.RequestsTimedOut.Add(1);
+        metrics.RequestLatencyMs.Record(sw.Elapsed.TotalMilliseconds);
+        MediatorLog.RequestTimeout(logger, uetr);
+        Activity.Current?.SetStatus(ActivityStatusCode.Error, "timeout");
+        Activity.Current?.SetTag("outcome", "timeout");
         return Results.Problem(
             detail: "Request timed out.",
             statusCode: StatusCodes.Status504GatewayTimeout);
     }
-    catch (Exception)
+    catch (Exception ex)
     {
+        sw.Stop();
+        metrics.RequestsFailed.Add(1);
+        MediatorLog.RequestError(logger, ex, uetr);
+        Activity.Current?.SetStatus(ActivityStatusCode.Error);
+        Activity.Current?.SetTag("outcome", "error");
         return Results.Problem(
             detail: "Bus or backplane unavailable.",
             statusCode: StatusCodes.Status503ServiceUnavailable);

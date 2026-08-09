@@ -1,7 +1,9 @@
 using System.Threading.Channels;
+using Mediator.Api.Observability;
 using Mediator.Api.Options;
 using Mediator.Core.Abstractions;
 using Mediator.Core.Domain;
+using Mediator.Core.Observability;
 using Microsoft.Extensions.Options;
 
 namespace Mediator.Api.Services;
@@ -12,6 +14,8 @@ public sealed class CaptureService : BackgroundService
     private readonly IMessageBus _bus;
     private readonly IRequestReplyCorrelator _correlator;
     private readonly IUetrExtractor _uetrExtractor;
+    private readonly MediatorMetrics _metrics;
+    private readonly ILogger<CaptureService> _logger;
     private readonly Channel<(string Uetr, ReadOnlyMemory<byte> Payload, long Ticks)> _queue;
 
     public CaptureService(
@@ -19,12 +23,16 @@ public sealed class CaptureService : BackgroundService
         IMessageBus bus,
         IRequestReplyCorrelator correlator,
         IUetrExtractor uetrExtractor,
+        MediatorMetrics metrics,
+        ILogger<CaptureService> logger,
         IOptions<MediatorOptions> options)
     {
         _backplane = backplane;
         _bus = bus;
         _correlator = correlator;
         _uetrExtractor = uetrExtractor;
+        _metrics = metrics;
+        _logger = logger;
 
         _queue = Channel.CreateBounded<(string, ReadOnlyMemory<byte>, long)>(
             new BoundedChannelOptions(options.Value.MaxPendingRequests)
@@ -62,17 +70,18 @@ public sealed class CaptureService : BackgroundService
             {
                 await _backplane.PublishCompletionAsync(
                     new CompletionMessage(uetr, payload, ticks), CancellationToken.None).ConfigureAwait(false);
+                _metrics.BackplaneRelays.Add(1);
+                MediatorLog.BackplaneRelay(_logger, uetr);
             }
-            catch
-            {
-                // Best-effort; if backplane publish fails the pending request times out naturally.
-            }
+            catch { }
         }
     }
 
     private Task OnCompletion(CompletionMessage msg)
     {
-        _correlator.TryComplete(msg.Uetr, new CapturedReply(msg.Uetr, msg.Payload, msg.CapturedUtcTicks));
+        _metrics.BackplaneCompletionsReceived.Add(1);
+        if (_correlator.TryComplete(msg.Uetr, new CapturedReply(msg.Uetr, msg.Payload, msg.CapturedUtcTicks)))
+            _metrics.BackplaneCompletionsLocal.Add(1);
         return Task.CompletedTask;
     }
 
@@ -81,7 +90,12 @@ public sealed class CaptureService : BackgroundService
         if (!_uetrExtractor.TryExtract(msg.Body.Span, msg.Format, out var uetr))
             return Task.CompletedTask;
 
-        _queue.Writer.TryWrite((uetr, msg.Body, DateTime.UtcNow.Ticks));
+        if (!_queue.Writer.TryWrite((uetr, msg.Body, DateTime.UtcNow.Ticks)))
+        {
+            _metrics.CapturesDropped.Add(1);
+            MediatorLog.CaptureDrop(_logger, uetr);
+        }
+
         return Task.CompletedTask;
     }
 }
