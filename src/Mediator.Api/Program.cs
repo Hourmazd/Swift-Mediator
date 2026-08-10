@@ -19,6 +19,7 @@ using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
+using Scalar.AspNetCore;
 using Serilog;
 using StackExchange.Redis;
 
@@ -115,6 +116,21 @@ builder.Services.AddOpenTelemetry()
         .AddAspNetCoreInstrumentation()
         .AddPrometheusExporter());
 
+builder.Services.AddOpenApi(options =>
+{
+    options.AddDocumentTransformer((doc, _, _) =>
+    {
+        doc.Info.Title = "Swift Mediator API";
+        doc.Info.Version = "v1";
+        doc.Info.Description =
+            "Async request/reply mediator for SWIFT vendor performance testing. " +
+            "Converts an HTTP POST into a message-bus round-trip correlated by UETR (UUID v4). " +
+            "The caller supplies a pre-built MT or MX payload; the mediator injects it, " +
+            "awaits the vendor's transformed reply on the capture queue, and returns it.";
+        return Task.CompletedTask;
+    });
+});
+
 builder.Services.ConfigureHttpJsonOptions(o =>
     o.SerializerOptions.TypeInfoResolverChain.Insert(0, ApiJsonContext.Default));
 
@@ -123,9 +139,16 @@ builder.WebHost.ConfigureKestrel(k =>
 
 var app = builder.Build();
 
-app.MapPrometheusScrapingEndpoint();
-app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
-app.MapHealthChecks("/health/ready");
+if (app.Environment.IsDevelopment())
+{
+    app.MapOpenApi();
+    app.MapScalarApiReference();
+    app.MapGet("/", () => Results.Redirect("/scalar/v1")).ExcludeFromDescription();
+}
+
+app.MapPrometheusScrapingEndpoint().ExcludeFromDescription();
+app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false }).ExcludeFromDescription();
+app.MapHealthChecks("/health/ready").ExcludeFromDescription();
 
 app.MapPost("/v1/messages", async (
     MediationRequest request,
@@ -225,7 +248,19 @@ app.MapPost("/v1/messages", async (
             detail: "Bus or backplane unavailable.",
             statusCode: StatusCodes.Status503ServiceUnavailable);
     }
-});
+})
+.WithTags("Messages")
+.WithSummary("Submit a message for async mediation")
+.WithDescription(
+    "Injects the caller-supplied MT or MX payload onto the message bus and awaits the vendor's " +
+    "transformed reply on the shared capture queue. Correlation is by UETR (UUID v4), which must " +
+    "be supplied by the caller and survive the vendor's MT→MX transformation unchanged. " +
+    "Response headers: X-Correlation-UETR, X-Processing-Time-Ms.")
+.Produces<MediationResponse>(StatusCodes.Status200OK)
+.ProducesProblem(StatusCodes.Status400BadRequest)
+.ProducesProblem(StatusCodes.Status429TooManyRequests)
+.ProducesProblem(StatusCodes.Status503ServiceUnavailable)
+.ProducesProblem(StatusCodes.Status504GatewayTimeout);
 
 app.Run();
 
