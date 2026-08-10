@@ -1,20 +1,19 @@
 using System.Net;
 using System.Net.Http.Json;
 using FluentAssertions;
-using Mediator.Core.Abstractions;
+using Mediator.Api.Services;
 using Mediator.Core.Domain;
-using Mediator.Infrastructure.Bus;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Xunit;
 
 namespace Mediator.Tests.Integration.Api;
 
-public sealed class MessageEndpointTests : IClassFixture<WebApplicationFactory<Program>>, IAsyncLifetime, IDisposable
+public sealed class MessageEndpointTests : IClassFixture<WebApplicationFactory<Program>>, IDisposable
 {
     private readonly WebApplicationFactory<Program> _factory;
     private readonly HttpClient _client;
-    private readonly CancellationTokenSource _cts = new();
 
     public MessageEndpointTests(WebApplicationFactory<Program> factory)
     {
@@ -22,24 +21,7 @@ public sealed class MessageEndpointTests : IClassFixture<WebApplicationFactory<P
         _client = factory.CreateClient();
     }
 
-    public Task InitializeAsync()
-    {
-        var bus = (InMemoryMessageBus)_factory.Services.GetRequiredService<IMessageBus>();
-        _ = bus.RunVendorSimulationAsync(_cts.Token);
-        return Task.CompletedTask;
-    }
-
-    public Task DisposeAsync()
-    {
-        _cts.Cancel();
-        return Task.CompletedTask;
-    }
-
-    public void Dispose()
-    {
-        _cts.Dispose();
-        _client.Dispose();
-    }
+    public void Dispose() => _client.Dispose();
 
     [Fact]
     public async Task Post_ValidMtPayload_Returns200WithMatchingUetr()
@@ -100,7 +82,15 @@ public sealed class MessageEndpointTests : IClassFixture<WebApplicationFactory<P
     [Fact]
     public async Task Post_VeryShortTimeout_Returns504()
     {
-        await using var factory = new WebApplicationFactory<Program>();
+        await using var factory = new WebApplicationFactory<Program>()
+            .WithWebHostBuilder(b => b.ConfigureServices(services =>
+            {
+                var descriptor = services.FirstOrDefault(
+                    d => d.ServiceType == typeof(IHostedService)
+                      && d.ImplementationType == typeof(InMemoryBusInitializer));
+                if (descriptor is not null)
+                    services.Remove(descriptor);
+            }));
         using var client = factory.CreateClient();
         var uetr = Guid.NewGuid().ToString("D").ToLowerInvariant();
         var request = new MediationRequest

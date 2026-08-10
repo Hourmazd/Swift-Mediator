@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Globalization;
 using System.Text;
 using Mediator.Api;
 using Mediator.Api.Observability;
@@ -31,8 +30,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Host.UseSerilog((ctx, lc) => lc
     .ReadFrom.Configuration(ctx.Configuration)
     .Enrich.FromLogContext()
-    .Enrich.WithProperty("InstanceId", InstanceId.Value)
-    .WriteTo.Console(formatProvider: CultureInfo.InvariantCulture));
+    .Enrich.WithProperty("InstanceId", InstanceId.Value));
 
 builder.Services.AddOptions<MediatorOptions>()
     .BindConfiguration(MediatorOptions.Section)
@@ -76,7 +74,9 @@ else if (busProvider == BusProvider.IbmMq)
 }
 else
 {
-    builder.Services.AddSingleton<IMessageBus, InMemoryMessageBus>();
+    builder.Services.AddSingleton<InMemoryMessageBus>();
+    builder.Services.AddSingleton<IMessageBus>(sp => sp.GetRequiredService<InMemoryMessageBus>());
+    builder.Services.AddHostedService<InMemoryBusInitializer>();
 }
 
 var backplaneProvider = builder.Configuration.GetValue<BackplaneProvider>(
