@@ -22,33 +22,34 @@ It **does not** honour messaging `reply-to` headers and **does not** preserve an
 
 ```
 Load tool (k6/JMeter)
-    │  POST /v1/messages  { uetr, payload, timeoutMs }
+    │  POST /v1/messages  { uetr, payload, format, timeout }
     ▼
 Mediator.Api
     │  1. Validate UETR (UUID v4)
     │  2. Register TCS in ConcurrentDictionary<uetr, PendingRequest>
-    │  3. Build MT message embedding UETR in Block 3 Field 121
-    │  4. Publish MT → INJECT queue (non-blocking)
-    │  5. await TCS (with timeout)
+    │  3. Publish caller-supplied MT/MX payload → INJECT queue (non-blocking)
+    │  4. await TCS (with timeout)
     │
     │                VENDOR PRODUCT
     │              (MT → MX transform)
     │
     ▼
 Capture consumer (any mediator instance)
-    │  6. Read MX from shared CAPTURE queue
-    │  7. Extract UETR from <PmtId><UETR> element
-    │  8. Publish completion signal to backplane
+    │  5. Read MX from shared CAPTURE queue
+    │  6. Extract UETR from <PmtId><UETR> element
+    │  7. Publish completion signal to backplane
     │
     ▼
 Redis Pub/Sub completion backplane (broadcast)
-    │  9. Every instance receives signal
-    │  10. Each checks local dict: "is this UETR mine?"
-    │  11. Owner instance: TrySetResult → HTTP response fires
+    │  8. Every instance receives signal
+    │  9. Each checks local dict: "is this UETR mine?"
+    │  10. Owner instance: TrySetResult → HTTP response fires
     │
     ▼
-Load tool receives JSON response with X-Mediator-Latency-Ms header
+Load tool receives JSON response + X-Correlation-UETR / X-Processing-Time-Ms headers
 ```
+
+> **The caller always supplies the pre-built MT or MX payload.** The mediator never constructs or modifies the message body — it injects it verbatim and awaits the vendor's reply.
 
 ---
 
@@ -138,10 +139,12 @@ Swift-Mediator/
 │   └── Mediator.Infrastructure/    # Bus adapters (InMemory, RabbitMQ, IBM MQ), Redis backplane
 ├── tests/
 │   ├── Mediator.Tests/             # Unit tests (no external deps)
-│   └── Mediator.Tests.Integration/ # Integration tests (InMemory + InProcess backplane)
+│   ├── Mediator.Tests.Integration/ # Integration tests (InMemory + InProcess backplane)
+│   └── Mediator.Tests.Performance/ # Load tests via NBomber (gated by RUN_PERF=1)
+├── k8s/                            # Kubernetes manifests (Deployment, HPA, PDB, ConfigMap)
 ├── Directory.Build.props           # Shared: nullable, warnings-as-errors, C# latest, deterministic
 ├── global.json                     # SDK pin (10.0.302)
-└── Mediator.sln
+└── Mediator.slnx
 ```
 
 ### Layer rules
@@ -160,6 +163,74 @@ Swift-Mediator/
 | `ICompletionBackplane` | `InProcessCompletionBackplane` · `RedisCompletionBackplane` |
 | `IUetrExtractor` | `MtUetrExtractor` · `MxUetrExtractor` |
 | `IRequestReplyCorrelator` | `RequestReplyCorrelator` |
+
+---
+
+## API
+
+### `POST /v1/messages`
+
+Request body:
+```json
+{
+  "uetr": "e23a4928-879e-4e44-b049-59eb16361a49",
+  "payload": "{3:{121:e23a4928-879e-4e44-b049-59eb16361a49}}{4:\n:20:REF001\n-}",
+  "format": 0,
+  "timeout": "00:00:05"
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `uetr` | string | UUID v4 — must match the UETR embedded in `payload`. Required. |
+| `payload` | string | Pre-built MT or MX message body. The mediator injects it verbatim. Required. |
+| `format` | int | `0` = MT (default), `1` = MX. |
+| `timeout` | TimeSpan | Per-request timeout override (e.g. `"00:00:05"`). Optional; defaults to `Mediator:DefaultTimeoutMs`. |
+
+Response headers: `X-Correlation-UETR`, `X-Processing-Time-Ms`
+
+| Status | Meaning |
+|--------|---------|
+| 200 | Vendor reply captured and returned |
+| 400 | Malformed UETR or missing payload |
+| 429 | Instance at capacity (`MaxPendingRequests` reached) |
+| 503 | Bus or backplane unavailable |
+| 504 | Vendor did not reply within the timeout |
+
+### Other endpoints
+
+| Endpoint | Description |
+|----------|-------------|
+| `GET /scalar/v1` | Interactive API documentation (Development environment only) |
+| `GET /openapi/v1.json` | Raw OpenAPI spec (Development environment only) |
+| `GET /health/live` | Liveness probe — no dependencies checked |
+| `GET /health/ready` | Readiness probe — bus + backplane + capacity |
+| `GET /metrics` | Prometheus metrics scraping endpoint |
+
+---
+
+## Configuration
+
+Configuration is loaded from `appsettings.json` then `appsettings.{ASPNETCORE_ENVIRONMENT}.json`. Secrets are never in files — supply via environment variables using the double-underscore separator (e.g. `Bus__IbmMq__Password=secret`).
+
+| Environment | Bus | Backplane | Use for |
+|-------------|-----|-----------|---------|
+| `Development` (default) | InMemory | InProcess | Local dev, no external infra |
+| `Staging` | RabbitMQ | Redis | Pre-prod, Docker Compose |
+| `Production` | IBM MQ | Redis | K8s, real SWIFT vendor |
+
+Key configuration sections (full reference with all options in `appsettings.json`):
+
+```
+Mediator:DefaultTimeoutMs      # Default reply timeout (ms)
+Mediator:MaxPendingRequests    # In-flight cap per instance (429 above this)
+Bus:Provider                   # InMemory | RabbitMq | IbmMq
+Bus:ConnectionString           # RabbitMQ AMQP URI
+Bus:InjectQueue / CaptureQueue # Queue names
+Bus:IbmMq:*                    # IBM MQ connection details
+Backplane:Provider             # InProcess | Redis
+Backplane:ConnectionString     # Redis connection string
+```
 
 ---
 
@@ -187,33 +258,20 @@ dotnet test tests/Mediator.Tests
 # Integration tests (no external deps — InMemory bus + InProcess backplane)
 dotnet test tests/Mediator.Tests.Integration
 
-# Run API (InMemory bus, single instance)
+# Run API (InMemory bus, InProcess backplane — Development environment)
 dotnet run --project src/Mediator.Api
+# Navigate to https://localhost:<port>/ → redirects to Scalar UI
 ```
 
-### With Docker (RabbitMQ + Redis)
+### With Docker Compose (RabbitMQ + Redis)
 ```bash
 docker compose up -d
-ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/Mediator.Api
+ASPNETCORE_ENVIRONMENT=Staging dotnet run --project src/Mediator.Api
 ```
 
----
+### Performance tests (requires RUN_PERF=1)
+```bash
+RUN_PERF=1 dotnet test tests/Mediator.Tests.Performance
+```
 
-## Build Plan
-
-Each step: implement → build → tests green → summarise → propose commit message → **stop for approval**.
-
-| Step | Description |
-|------|-------------|
-| 0 | Scaffolding (this step) |
-| 1 | Domain model, abstractions, UETR extractors + unit tests |
-| 2 | Correlator + InProcess backplane + unit tests |
-| 3 | InMemory bus + end-to-end integration test |
-| 4 | Minimal API host |
-| 5 | Redis Pub/Sub completion backplane (active-active scale-out) |
-| 6 | RabbitMQ bus adapter |
-| 7 | Resilience, backpressure, graceful shutdown |
-| 8 | Observability (OpenTelemetry, Prometheus, health checks) |
-| 9 | Containerisation & Kubernetes |
-| 10 | Load/performance test & tuning (≥ 10k RPS) |
-| 11 | IBM MQ bus adapter |
+See `PERFORMANCE.md` for NFR targets, tuning applied, and instructions for the full k8s load run.
