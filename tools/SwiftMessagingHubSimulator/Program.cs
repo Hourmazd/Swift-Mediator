@@ -3,9 +3,12 @@ using SwiftMessagingHubSimulator;
 
 var builder = Host.CreateApplicationBuilder(args);
 
-builder.Services.AddSerilog((_, lc) => lc
+Log.Logger = new LoggerConfiguration()
     .ReadFrom.Configuration(builder.Configuration)
-    .Enrich.FromLogContext());
+    .Enrich.FromLogContext()
+    .CreateLogger();
+
+builder.Services.AddSerilog(Log.Logger, dispose: true);
 
 builder.Services.AddOptions<SimulatorOptions>()
     .BindConfiguration(SimulatorOptions.Section)
@@ -14,4 +17,11 @@ builder.Services.AddOptions<SimulatorOptions>()
 
 builder.Services.AddHostedService<SimulatorWorker>();
 
-builder.Build().Run();
+try
+{
+    builder.Build().Run();
+}
+finally
+{
+    Log.CloseAndFlush();
+}

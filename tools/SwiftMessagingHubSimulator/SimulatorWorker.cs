@@ -21,28 +21,39 @@ public sealed class SimulatorWorker : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var factory = new ConnectionFactory
+        try
         {
-            Uri = new Uri(_options.ConnectionString),
-            AutomaticRecoveryEnabled = true,
-        };
+            SimulatorLog.Connecting(_logger,
+                _options.ConnectionString, _options.InjectQueue, _options.CaptureQueue);
 
-        await using var connection = await factory
-            .CreateConnectionAsync("SwiftMessagingHubSimulator", stoppingToken)
-            .ConfigureAwait(false);
+            var factory = new ConnectionFactory
+            {
+                Uri = new Uri(_options.ConnectionString),
+                AutomaticRecoveryEnabled = true,
+            };
 
-        await DeclareQueuesAsync(connection, stoppingToken).ConfigureAwait(false);
+            await using var connection = await factory
+                .CreateConnectionAsync("SwiftMessagingHubSimulator", stoppingToken)
+                .ConfigureAwait(false);
 
-        SimulatorLog.Started(_logger, _options.ConsumerCount,
-            _options.InjectQueue, _options.CaptureQueue,
-            _options.MinLatencyMs, _options.MaxLatencyMs);
+            await DeclareQueuesAsync(connection, stoppingToken).ConfigureAwait(false);
 
-        var tasks = new Task[_options.ConsumerCount];
-        for (var i = 0; i < _options.ConsumerCount; i++)
-            tasks[i] = RunConsumerAsync(connection, stoppingToken);
+            SimulatorLog.Started(_logger, _options.ConsumerCount,
+                _options.InjectQueue, _options.CaptureQueue,
+                _options.MinLatencyMs, _options.MaxLatencyMs);
 
-        await Task.WhenAll(tasks).ConfigureAwait(false);
-        SimulatorLog.Stopped(_logger);
+            var tasks = new Task[_options.ConsumerCount];
+            for (var i = 0; i < _options.ConsumerCount; i++)
+                tasks[i] = RunConsumerAsync(connection, stoppingToken);
+
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+            SimulatorLog.Stopped(_logger);
+        }
+        catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+        {
+            SimulatorLog.FatalError(_logger, ex);
+            throw;
+        }
     }
 
     private async Task DeclareQueuesAsync(IConnection connection, CancellationToken ct)
@@ -93,6 +104,8 @@ public sealed class SimulatorWorker : BackgroundService
                             .ConfigureAwait(false);
                         return;
                     }
+
+                    SimulatorLog.Received(_logger, uetr);
 
                     var delayMs = Random.Shared.Next(_options.MinLatencyMs, _options.MaxLatencyMs + 1);
                     await Task.Delay(delayMs, stoppingToken).ConfigureAwait(false);
