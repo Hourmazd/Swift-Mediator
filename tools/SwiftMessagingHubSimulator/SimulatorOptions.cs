@@ -15,7 +15,7 @@ public sealed class SimulatorOptions : IValidatableObject
     [Required]
     public string CaptureQueue { get; set; } = "mediator.capture";
 
-    [Range(1, 32)]
+    [Range(1, 100)]
     public int ConsumerCount { get; set; } = 4;
 
     [Range(0, 60_000)]

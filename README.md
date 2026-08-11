@@ -141,7 +141,12 @@ Swift-Mediator/
 │   ├── Mediator.Tests/             # Unit tests (no external deps)
 │   ├── Mediator.Tests.Integration/ # Integration tests (InMemory + InProcess backplane)
 │   └── Mediator.Tests.Performance/ # Load tests via NBomber (gated by RUN_PERF=1)
-├── k8s/                            # Kubernetes manifests (Deployment, HPA, PDB, ConfigMap)
+├── tools/
+│   ├── SwiftMessagingHubSimulator/ # Vendor hub simulator — see tools/SwiftMessagingHubSimulator/README.md
+│   └── NullSink/                   # Zero-latency calibration sink — see tools/NullSink/README.md
+├── k8s/                            # Kubernetes manifests (Deployment, HPA, PDB, ConfigMap, KEDA)
+├── docs/                           # Deployment and operational guides
+├── k6/                             # k6 load test script
 ├── Directory.Build.props           # Shared: nullable, warnings-as-errors, C# latest, deterministic
 ├── global.json                     # SDK pin (10.0.302)
 └── Mediator.slnx
@@ -152,6 +157,23 @@ Swift-Mediator/
 - `Mediator.Infrastructure` → `Mediator.Core`; all external system adapters live here.
 - `Mediator.Api` → `Mediator.Core` + `Mediator.Infrastructure`; no direct broker/Redis types.
 - Tests reference only the layers they exercise.
+
+---
+
+## Tools
+
+### [SwiftMessagingHubSimulator](tools/SwiftMessagingHubSimulator/README.md)
+
+Simulates a SWIFT vendor messaging hub. Reads MT messages from the inject queue,
+applies a configurable per-message latency (`MinLatencyMs`–`MaxLatencyMs`), and
+writes replies carrying the same UETR to the capture queue. Use this for realistic
+load test runs where you want a stand-in vendor with variable response time.
+
+### [NullSink](tools/NullSink/README.md)
+
+Zero-latency calibration sink. Reads from the inject queue, immediately echoes an MX
+reply to the capture queue. Use this to isolate and measure the mediator's own
+overhead before comparing against a real vendor.
 
 ---
 
@@ -263,10 +285,35 @@ dotnet run --project src/Mediator.Api
 # Navigate to https://localhost:<port>/ → redirects to Scalar UI
 ```
 
-### With Docker Compose (RabbitMQ + Redis)
+### With Docker Compose (RabbitMQ + Redis + Simulator)
+
+Start the brokers, then run the mediator and simulator side by side:
+
 ```bash
 docker compose up -d
-ASPNETCORE_ENVIRONMENT=Staging dotnet run --project src/Mediator.Api
+
+# Terminal 1 — mediator
+ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/Mediator.Api
+
+# Terminal 2 — vendor hub simulator (configurable latency, multiple consumers)
+dotnet run --project tools/SwiftMessagingHubSimulator -c Release
+```
+
+For the zero-latency NullSink instead (calibration only):
+
+```bash
+docker compose --profile sink up -d --build
+```
+
+### k6 load test
+
+```bash
+k6 run \
+  -e BASE_URL=http://localhost:5000 \
+  -e TARGET_RPS=500 \
+  -e WARMUP_DURATION=30s \
+  -e SUSTAIN_DURATION=60s \
+  k6/load-test.js
 ```
 
 ### Performance tests (requires RUN_PERF=1)
@@ -275,3 +322,15 @@ RUN_PERF=1 dotnet test tests/Mediator.Tests.Performance
 ```
 
 See `PERFORMANCE.md` for NFR targets, tuning applied, and instructions for the full k8s load run.
+
+---
+
+## Deployment
+
+| Target | Guide |
+|---|---|
+| Azure Container Apps (Redis, RabbitMQ, Mediator, Simulator) | [`docs/deploy-container-apps.md`](docs/deploy-container-apps.md) |
+| Kubernetes (AKS, kustomize overlays, KEDA autoscaling) | `k8s/` manifests + `.github/workflows/deploy.yml` |
+
+The CI pipeline (`.github/workflows/build.yml`) builds and publishes both the mediator
+and simulator images to ACR on every push to `main`.
