@@ -1,0 +1,165 @@
+using System.Text;
+using Mediator.Core.Domain;
+using Mediator.Core.Extractors;
+using Microsoft.Extensions.Options;
+using RabbitMQ.Client;
+using RabbitMQ.Client.Events;
+
+namespace SwiftMessagingHubSimulator;
+
+public sealed class SimulatorWorker : BackgroundService
+{
+    private readonly SimulatorOptions _options;
+    private readonly ILogger<SimulatorWorker> _logger;
+    private readonly MtUetrExtractor _extractor = new();
+
+    public SimulatorWorker(IOptions<SimulatorOptions> options, ILogger<SimulatorWorker> logger)
+    {
+        _options = options.Value;
+        _logger = logger;
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        var factory = new ConnectionFactory
+        {
+            Uri = new Uri(_options.ConnectionString),
+            AutomaticRecoveryEnabled = true,
+        };
+
+        await using var connection = await factory
+            .CreateConnectionAsync("SwiftMessagingHubSimulator", stoppingToken)
+            .ConfigureAwait(false);
+
+        await DeclareQueuesAsync(connection, stoppingToken).ConfigureAwait(false);
+
+        SimulatorLog.Started(_logger, _options.ConsumerCount,
+            _options.InjectQueue, _options.CaptureQueue,
+            _options.MinLatencyMs, _options.MaxLatencyMs);
+
+        var tasks = new Task[_options.ConsumerCount];
+        for (var i = 0; i < _options.ConsumerCount; i++)
+            tasks[i] = RunConsumerAsync(connection, stoppingToken);
+
+        await Task.WhenAll(tasks).ConfigureAwait(false);
+        SimulatorLog.Stopped(_logger);
+    }
+
+    private async Task DeclareQueuesAsync(IConnection connection, CancellationToken ct)
+    {
+        var opts = new CreateChannelOptions(
+            publisherConfirmationsEnabled: false,
+            publisherConfirmationTrackingEnabled: false);
+
+        await using var ch = await connection.CreateChannelAsync(opts, ct).ConfigureAwait(false);
+
+        await ch.QueueDeclareAsync(
+            _options.InjectQueue, durable: true, exclusive: false, autoDelete: false,
+            arguments: null, noWait: false, passive: false, cancellationToken: ct)
+            .ConfigureAwait(false);
+
+        await ch.QueueDeclareAsync(
+            _options.CaptureQueue, durable: true, exclusive: false, autoDelete: false,
+            arguments: null, noWait: false, passive: false, cancellationToken: ct)
+            .ConfigureAwait(false);
+    }
+
+    private async Task RunConsumerAsync(IConnection connection, CancellationToken stoppingToken)
+    {
+        var channelOpts = new CreateChannelOptions(
+            publisherConfirmationsEnabled: false,
+            publisherConfirmationTrackingEnabled: false);
+
+        var consumeChannel = await connection.CreateChannelAsync(channelOpts, stoppingToken).ConfigureAwait(false);
+        var publishChannel = await connection.CreateChannelAsync(channelOpts, stoppingToken).ConfigureAwait(false);
+
+        try
+        {
+            await consumeChannel
+                .BasicQosAsync(prefetchSize: 0, prefetchCount: 1, global: false, stoppingToken)
+                .ConfigureAwait(false);
+
+            var consumer = new AsyncEventingBasicConsumer(consumeChannel);
+            consumer.ReceivedAsync += async (_, ea) =>
+            {
+                var body = ea.Body.ToArray();
+                try
+                {
+                    if (!_extractor.TryExtract(body, MessageFormat.Mt, out var uetr))
+                    {
+                        SimulatorLog.ExtractionFailed(_logger);
+                        await consumeChannel
+                            .BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: false, CancellationToken.None)
+                            .ConfigureAwait(false);
+                        return;
+                    }
+
+                    var delayMs = Random.Shared.Next(_options.MinLatencyMs, _options.MaxLatencyMs + 1);
+                    await Task.Delay(delayMs, stoppingToken).ConfigureAwait(false);
+
+                    await publishChannel.BasicPublishAsync(
+                        exchange: string.Empty,
+                        routingKey: _options.CaptureQueue,
+                        mandatory: false,
+                        body: BuildMxReply(uetr),
+                        cancellationToken: CancellationToken.None)
+                        .ConfigureAwait(false);
+
+                    await consumeChannel
+                        .BasicAckAsync(ea.DeliveryTag, multiple: false, CancellationToken.None)
+                        .ConfigureAwait(false);
+
+                    SimulatorLog.Forwarded(_logger, uetr, delayMs);
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception ex)
+                {
+                    SimulatorLog.ProcessingError(_logger, ex);
+                    try
+                    {
+                        await consumeChannel
+                            .BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: true, CancellationToken.None)
+                            .ConfigureAwait(false);
+                    }
+                    catch { /* channel may be closing */ }
+                }
+            };
+
+            await consumeChannel.BasicConsumeAsync(
+                queue: _options.InjectQueue,
+                autoAck: false,
+                consumerTag: string.Empty,
+                noLocal: false,
+                exclusive: false,
+                arguments: null,
+                consumer: consumer,
+                cancellationToken: stoppingToken)
+                .ConfigureAwait(false);
+
+            try { await Task.Delay(Timeout.Infinite, stoppingToken).ConfigureAwait(false); }
+            catch (OperationCanceledException) { }
+        }
+        finally
+        {
+            await consumeChannel.DisposeAsync().ConfigureAwait(false);
+            await publishChannel.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    private static ReadOnlyMemory<byte> BuildMxReply(string uetr)
+    {
+        var xml = $"""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <Document xmlns="urn:iso:std:iso:20022:tech:xsd:pacs.008.001.08">
+              <FIToFICstmrCdtTrf>
+                <CdtTrfTxInf>
+                  <PmtId>
+                    <UETR>{uetr}</UETR>
+                  </PmtId>
+                </CdtTrfTxInf>
+              </FIToFICstmrCdtTrf>
+            </Document>
+            """;
+        return Encoding.UTF8.GetBytes(xml);
+    }
+}
