@@ -36,6 +36,18 @@ public sealed class SimulatorWorker : BackgroundService
                 .CreateConnectionAsync("SwiftMessagingHubSimulator", stoppingToken)
                 .ConfigureAwait(false);
 
+            connection.ConnectionShutdownAsync += (_, _) =>
+            {
+                SimulatorLog.ConnectionLost(_logger);
+                return Task.CompletedTask;
+            };
+
+            connection.RecoverySucceededAsync += (_, _) =>
+            {
+                SimulatorLog.ConnectionRecovered(_logger);
+                return Task.CompletedTask;
+            };
+
             await DeclareQueuesAsync(connection, stoppingToken).ConfigureAwait(false);
 
             SimulatorLog.Started(_logger, _options.ConsumerCount,
@@ -134,7 +146,10 @@ public sealed class SimulatorWorker : BackgroundService
                             .BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: true, CancellationToken.None)
                             .ConfigureAwait(false);
                     }
-                    catch { /* channel may be closing */ }
+                    catch (Exception nackEx)
+                    {
+                        SimulatorLog.NackFailed(_logger, nackEx);
+                    }
                 }
             };
 

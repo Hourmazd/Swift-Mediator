@@ -73,7 +73,10 @@ public sealed class CaptureService : BackgroundService
                 _metrics.BackplaneRelays.Add(1);
                 MediatorLog.BackplaneRelay(_logger, uetr);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                MediatorLog.BackplanePublishFailed(_logger, ex);
+            }
         }
     }
 
@@ -88,7 +91,10 @@ public sealed class CaptureService : BackgroundService
     private Task OnCaptured(BusMessage msg, CancellationToken ct)
     {
         if (!_uetrExtractor.TryExtract(msg.Body.Span, msg.Format, out var uetr))
+        {
+            MediatorLog.CaptureExtractionFailed(_logger);
             return Task.CompletedTask;
+        }
 
         if (!_queue.Writer.TryWrite((uetr, msg.Body, DateTime.UtcNow.Ticks)))
         {

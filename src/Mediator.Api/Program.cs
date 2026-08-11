@@ -163,31 +163,46 @@ app.MapPost("/v1/messages", async (
     CancellationToken ct) =>
 {
     if (!UetrValidator.TryNormalize(request.Uetr, out var uetr))
+    {
+        MediatorLog.InvalidUetr(logger, request.Uetr);
         return Results.Problem(
             detail: "UETR must be a well-formed UUID v4.",
             statusCode: StatusCodes.Status400BadRequest);
+    }
 
     if (string.IsNullOrWhiteSpace(request.Payload))
+    {
+        MediatorLog.EmptyPayload(logger, uetr);
         return Results.Problem(
             detail: "Payload is required.",
             statusCode: StatusCodes.Status400BadRequest);
+    }
 
     if (shutdownSignal.IsShuttingDown)
+    {
+        MediatorLog.RejectedShuttingDown(logger);
         return Results.Problem(
             detail: "Server shutting down.",
             statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
 
     if (!bus.IsReady || !backplane.IsReady)
+    {
+        MediatorLog.RejectedBusUnavailable(logger);
         return Results.Problem(
             detail: "Bus or backplane unavailable.",
             statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
 
     var options = opts.Value;
 
     if (correlator.PendingCount >= options.MaxPendingRequests)
+    {
+        MediatorLog.RejectedSaturated(logger, correlator.PendingCount);
         return Results.Problem(
             detail: "Server saturated; retry later.",
             statusCode: StatusCodes.Status429TooManyRequests);
+    }
 
     Activity.Current?.SetTag("uetr", uetr);
     Activity.Current?.SetTag("instance.id", InstanceId.Value);
@@ -236,6 +251,15 @@ app.MapPost("/v1/messages", async (
         return Results.Problem(
             detail: "Request timed out.",
             statusCode: StatusCodes.Status504GatewayTimeout);
+    }
+    catch (InvalidOperationException)
+    {
+        sw.Stop();
+        MediatorLog.DuplicateUetr(logger, uetr);
+        Activity.Current?.SetTag("outcome", "duplicate");
+        return Results.Problem(
+            detail: "A request with this UETR is already in-flight.",
+            statusCode: StatusCodes.Status400BadRequest);
     }
     catch (Exception ex)
     {
