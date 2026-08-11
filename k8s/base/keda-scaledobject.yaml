@@ -1,0 +1,85 @@
+# KEDA ScaledObject - scaling on number of calls.
+#
+# NOT part of the kustomize base. The deploy workflow applies it only when scaling=auto, and
+# substitutes the three placeholders from per-environment variables. Applying it alongside
+# hpa.yaml would leave two controllers fighting over one replica count, since KEDA creates its
+# own HPA underneath.
+#
+# Placeholders, all substituted at deploy time:
+#   __PROM_QUERY_ENDPOINT__      Azure Monitor workspace query endpoint for this environment
+#   __KEDA_IDENTITY_CLIENT_ID__  managed identity with Monitoring Data Reader on that workspace
+#   __THRESHOLD__                requests/second per pod before scaling out
+#
+# On the threshold: it is per environment on purpose. The previous fixed value of 5000 came
+# from this service's own 10k RPS design target, which the traffic profile under test never
+# reaches - and an autoscaler that cannot fire is not an autoscaler. See docs/autoscaling.md.
+
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: prometheus-workload-identity
+  labels:
+    app: swift-mediator
+spec:
+  # Managed Prometheus is not an anonymous endpoint - it authenticates through Entra. The KEDA
+  # operator exchanges its federated service account token for one that can query the workspace.
+  # Requires workload identity enabled on the cluster and a federated credential on
+  # system:serviceaccount:kube-system:keda-operator.
+  podIdentity:
+    provider: azure-workload
+    identityId: __KEDA_IDENTITY_CLIENT_ID__
+
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: swift-mediator-scaledobject
+  labels:
+    app: swift-mediator
+spec:
+  scaleTargetRef:
+    name: swift-mediator
+
+  # Floor of 2 so there is always a second instance to prove the Redis completion backplane is
+  # doing its job - a reply captured by one pod completing a request held by another.
+  minReplicaCount: 2
+  maxReplicaCount: 20
+
+  # Long enough that a lull between message bursts does not scale the fleet down and pay the
+  # cold-start cost again on the next burst.
+  cooldownPeriod: 300
+
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 0
+          policies:
+            - type: Pods
+              value: 4
+              periodSeconds: 15
+        scaleDown:
+          # Slow on the way down. Scaling down mid-run and back up again puts a cold pod into
+          # the measurement for no benefit.
+          stabilizationWindowSeconds: 300
+          policies:
+            - type: Pods
+              value: 1
+              periodSeconds: 120
+
+  triggers:
+    - type: prometheus
+      authenticationRef:
+        name: prometheus-workload-identity
+      metadata:
+        serverAddress: __PROM_QUERY_ENDPOINT__
+        metricName: mediator_rps
+        query: sum(rate(mediator_requests_started_total[1m]))
+        threshold: "__THRESHOLD__"
+
+    # CPU as a backstop, not as the primary signal. Request rate is what we were asked to scale
+    # on, but if the mediator is CPU-bound before it reaches the rate threshold we want to know.
+    - type: cpu
+      metricType: Utilization
+      metadata:
+        value: "60"

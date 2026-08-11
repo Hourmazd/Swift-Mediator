@@ -1,0 +1,27 @@
+# DRAFT - the only thing that should differ between vendor environments:
+# which broker we point at, and what the queues are called.
+#
+# Dev runs against the RabbitMQ and Redis from docker-compose. No IBM MQ keys here - they
+# would be dead config, since the RabbitMq adapter never reads them.
+#
+# Connection details live in the Secret (Bus__ConnectionString / IbmMq__*), created by the
+# deploy workflow from per-environment GitHub secrets. Nothing sensitive belongs in here.
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: swift-mediator-config
+data:
+  Bus__Provider: "RabbitMq"
+  Bus__InjectQueue: "mediator.inject"
+  Bus__CaptureQueue: "mediator.capture"
+
+
+  Backplane__Provider: "Redis"
+  Backplane__Channel: "mediator:completions"
+
+  # Timeouts sized for a stress run: at break-test load the vendor will be slow before it
+  # is broken, and we want the slow responses measured rather than counted as timeouts.
+  Mediator__DefaultTimeoutMs: "30000"
+  Mediator__MaxTimeoutMs: "60000"
+  Mediator__MaxPendingRequests: "50000"

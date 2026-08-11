@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>NullSink</RootNamespace>
+    <AssemblyName>NullSink</AssemblyName>
+    <!-- Same GC settings as the mediator. The sink must not be the thing that stalls under
+         load, or calibration measures the sink instead of the mediator. -->
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+    <GarbageCollectionAdaptationMode>0</GarbageCollectionAdaptationMode>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Mediator.Core\Mediator.Core.csproj" />
+    <ProjectReference Include="..\..\src\Mediator.Infrastructure\Mediator.Infrastructure.csproj" />
+  </ItemGroup>
+</Project>

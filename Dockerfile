@@ -14,11 +14,14 @@ RUN dotnet publish src/Mediator.Api/Mediator.Api.csproj \
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
 WORKDIR /app
-RUN addgroup --system --gid 1001 appgroup \
-    && adduser --system --uid 1001 --gid 1001 --no-create-home --shell /bin/false appuser
+# The base image is Ubuntu 24.04 and ships groupadd/useradd, not the busybox-style
+# addgroup/adduser this stage used to call - so the build failed with exit 127.
+# It also already provides a non-root user for exactly this purpose:
+#   app:x:1654:1654::/home/app:/bin/sh   with   ENV APP_UID=1654
+# so creating our own is redundant as well as broken.
 ENV DOTNET_GCServer=1 \
     ASPNETCORE_HTTP_PORTS=8080
 EXPOSE 8080
-COPY --from=build --chown=appuser:appgroup /app/publish .
-USER appuser
+COPY --from=build --chown=app:app /app/publish .
+USER app
 ENTRYPOINT ["dotnet", "Mediator.Api.dll"]

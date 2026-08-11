@@ -1,0 +1,32 @@
+# Base. Everything here is identical for every environment - that is the point: resource
+# limits, probes and tuning must not differ between vendor environments, or the benchmark
+# results are not comparable.
+#
+# Deliberately NOT listed as resources:
+#   hpa.yaml               superseded by KEDA. Applying both means two controllers fighting
+#                          over one replica count, since KEDA creates its own HPA underneath.
+#   keda-scaledobject.yaml applied by the deploy workflow only when scaling=auto.
+#   secret.yaml            created by the deploy workflow from per-environment secrets, and
+#                          replaced by Key Vault CSI later. The committed base64 template is
+#                          a placeholder, not a mechanism.
+
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - deployment.yaml
+  - service.yaml
+  - configmap.yaml
+  - pdb.yaml
+
+labels:
+  - includeSelectors: false
+    pairs:
+      app.kubernetes.io/name: swift-mediator
+      app.kubernetes.io/part-of: euroclear-stress-test
+
+# Replaced at deploy time with the immutable ACR reference:
+#   kustomize edit set image swift-mediator=<acr>.azurecr.io/swift-mediator:<sha>
+images:
+  - name: swift-mediator
+    newTag: placeholder

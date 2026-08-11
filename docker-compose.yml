@@ -22,3 +22,24 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+
+  # Behind a profile so it stays out of the way of the default `docker compose up`.
+  #   docker compose --profile sink up -d --build
+  # Stands in for a vendor hub: consumes mediator.inject, replies on mediator.capture with the
+  # same UETR. See tools/NullSink/README.md.
+  nullsink:
+    profiles: [sink]
+    build:
+      context: .
+      dockerfile: tools/NullSink/Dockerfile
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      Bus__Provider: RabbitMq
+      Bus__ConnectionString: "amqp://guest:guest@rabbitmq:5672"
+      Bus__InjectQueue: mediator.inject
+      Bus__CaptureQueue: mediator.capture
+      NullSink__PayloadBytes: "1500"
+      NullSink__DelayMs: "0"
+

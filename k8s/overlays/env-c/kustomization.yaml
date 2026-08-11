@@ -1,0 +1,25 @@
+# DRAFT - overlay for env-c
+#
+# Neutral name on purpose. The mapping env-c/b/c -> vendor is held outside the repo:
+# the vendors are in an RFP and are not supposed to know about each other.
+#
+# Copy this directory for env-b and env-c and change only the values in config-patch.yaml.
+# If anything else needs to differ between them, that is a problem worth discussing before
+# it goes in - the whole comparison rests on the three harnesses being identical.
+
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: mediator
+
+resources:
+  - ../../base
+
+patches:
+  - path: config-patch.yaml
+
+# Authoritative replica count for a measured run is set by the deploy workflow
+# (kubectl scale, after apply). This value is just the resting state.
+replicas:
+  - name: swift-mediator
+    count: 2
