@@ -1,0 +1,225 @@
+# Mediator deploy pipeline.
+#
+# Manual only. Deploys one explicit image tag to one or more environments, and enforces the
+# scaling mode.
+#
+# Environments are selected at run time as a comma-separated list, and each one becomes its own
+# job with its own GitHub Environment, its own credentials and its own deployment history. They
+# run one at a time: if a deploy is going to fail, it should fail on the first environment
+# rather than on all three.
+#
+# scaling = pinned -> fixed replica count, ScaledObject and HPA removed. Use for every measured
+#                     run. A pod starting mid-run is cold, and that latency spike gets read as
+#                     the vendor's hub struggling.
+# scaling = auto   -> KEDA ScaledObject applied. Calibration only.
+#
+# Never both scalers at once: hpa.yaml and keda-scaledobject.yaml target the same Deployment and
+# KEDA creates its own HPA underneath. Two controllers, one replica count, endless flapping.
+#
+# Setup needed:
+#   GitHub Environments: dev, env-a, env-b, env-c - each with its own OIDC identity scoped to
+#   its own resource group only.
+#   Per-environment vars:    AZ_RESOURCE_GROUP, AKS_CLUSTER, ACR_NAME,
+#                            KEDA_THRESHOLD, KEDA_IDENTITY_CLIENT_ID, PROM_QUERY_ENDPOINT
+#   Per-environment secrets: AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID,
+#                            MQ_USER, MQ_PASSWORD, MQ_CONNECTION_STRING, REDIS_CONNECTION_STRING
+
+name: deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environments:
+        description: "Comma-separated targets, e.g. env-a or env-a,env-b,env-c"
+        type: string
+        default: dev
+        required: true
+      image_tag:
+        description: "Image tag from a build run (12-char commit sha)"
+        type: string
+        required: true
+      scaling:
+        description: "pinned for measured runs, auto for calibration"
+        type: choice
+        options: [pinned, auto]
+        default: pinned
+      replicas:
+        description: "Replica count when scaling = pinned"
+        type: string
+        default: "2"
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  # Turns the free-text list into a matrix, and rejects anything that is not a known
+  # environment - the input feeds directly into resource names and credentials.
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.parse.outputs.matrix }}
+    steps:
+      - id: parse
+        run: |
+          set -euo pipefail
+          KNOWN="dev env-a env-b env-c"
+          SELECTED=$(echo "${{ inputs.environments }}" | tr ',' ' ' | tr -s ' ')
+          OUT=""
+          for e in $SELECTED; do
+            case " $KNOWN " in
+              *" $e "*) OUT="$OUT\"$e\"," ;;
+              *) echo "::error::unknown environment '$e' - expected one of: $KNOWN"; exit 1 ;;
+            esac
+          done
+          [ -n "$OUT" ] || { echo "::error::no environments selected"; exit 1; }
+          echo "matrix=[${OUT%,}]" >> "$GITHUB_OUTPUT"
+          echo "deploying to: $SELECTED"
+
+  deploy:
+    needs: plan
+    runs-on: [self-hosted, euroclear-lab]
+    environment: ${{ matrix.environment }}
+
+    strategy:
+      fail-fast: false
+      # One at a time. Three environments deploying in parallel onto one self-hosted runner
+      # would also mean three kubeconfigs fighting over the same file.
+      max-parallel: 1
+      matrix:
+        environment: ${{ fromJson(needs.plan.outputs.matrix) }}
+
+    # Stops a redeploy landing in the middle of somebody's 24-hour run.
+    concurrency:
+      group: deploy-${{ matrix.environment }}
+      cancel-in-progress: false
+
+    env:
+      NS: mediator
+      APP: swift-mediator
+      ENV_NAME: ${{ matrix.environment }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Verify image exists in ACR
+        run: |
+          set -euo pipefail
+          az acr repository show-tags \
+            --name "${{ vars.ACR_NAME }}" --repository "$APP" --output tsv \
+            | grep -qx "${{ inputs.image_tag }}" \
+            || { echo "::error::tag ${{ inputs.image_tag }} not in ACR - run build first"; exit 1; }
+
+      - name: Get cluster credentials
+        run: |
+          set -euo pipefail
+          az aks get-credentials \
+            --resource-group "${{ vars.AZ_RESOURCE_GROUP }}" \
+            --name "${{ vars.AKS_CLUSTER }}" \
+            --overwrite-existing
+          kubelogin convert-kubeconfig -l azurecli
+
+      # Interim until Key Vault CSI is in place. Each environment has its own secrets, so
+      # nothing crosses between them.
+      #
+      # IbmMqOptions binds to the "Bus:IbmMq" section, so its env vars carry the Bus__IbmMq__
+      # prefix. UserId/Password are credentials and belong here, not in the overlay ConfigMap.
+      - name: Apply secrets
+        run: |
+          set -euo pipefail
+          kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f -
+          kubectl create secret generic swift-mediator-secrets -n "$NS" \
+            --from-literal=Bus__ConnectionString="${{ secrets.MQ_CONNECTION_STRING }}" \
+            --from-literal=Bus__IbmMq__UserId="${{ secrets.MQ_USER }}" \
+            --from-literal=Bus__IbmMq__Password="${{ secrets.MQ_PASSWORD }}" \
+            --from-literal=Backplane__ConnectionString="${{ secrets.REDIS_CONNECTION_STRING }}" \
+            --dry-run=client -o yaml | kubectl apply -f -
+
+      - name: Deploy overlay
+        run: |
+          set -euo pipefail
+          REF="${{ vars.ACR_NAME }}.azurecr.io/$APP:${{ inputs.image_tag }}"
+          cd "k8s/overlays/$ENV_NAME"
+          kustomize edit set image "swift-mediator=$REF"
+          # No -n here: the overlay already sets the namespace, and passing both means two
+          # sources of truth for where this lands.
+          kubectl apply -k .
+
+      - name: Enforce scaling mode
+        run: |
+          set -euo pipefail
+          if [ "${{ inputs.scaling }}" = "pinned" ]; then
+            # --ignore-not-found does not help when the CRD itself is absent - kubectl fails with
+            # "server doesn't have a resource type". Check for the type before asking for it.
+            if kubectl get crd scaledobjects.keda.sh >/dev/null 2>&1; then
+              kubectl delete scaledobject swift-mediator-scaledobject -n "$NS" --ignore-not-found
+            fi
+            kubectl delete hpa swift-mediator-hpa -n "$NS" --ignore-not-found
+            # give KEDA a moment to remove the HPA it owns before we set replicas
+            sleep 10
+            kubectl scale deployment "$APP" -n "$NS" --replicas="${{ inputs.replicas }}"
+          else
+            for v in KEDA_THRESHOLD KEDA_IDENTITY_CLIENT_ID PROM_QUERY_ENDPOINT; do
+              eval "val=\${$v}"
+              [ -n "$val" ] || { echo "::error::$v not set for $ENV_NAME - required for scaling=auto"; exit 1; }
+            done
+            kubectl delete hpa swift-mediator-hpa -n "$NS" --ignore-not-found
+            # The manifest is a template: the query endpoint and the identity are per
+            # environment, and the threshold has to be set from the profile being tested
+            # rather than left at a value the run will never reach.
+            sed -e "s#__PROM_QUERY_ENDPOINT__#${PROM_QUERY_ENDPOINT}#" \
+                -e "s#__KEDA_IDENTITY_CLIENT_ID__#${KEDA_IDENTITY_CLIENT_ID}#" \
+                -e "s#__THRESHOLD__#${KEDA_THRESHOLD}#" \
+                k8s/base/keda-scaledobject.yaml | kubectl apply -n "$NS" -f -
+          fi
+        env:
+          KEDA_THRESHOLD: ${{ vars.KEDA_THRESHOLD }}
+          KEDA_IDENTITY_CLIENT_ID: ${{ vars.KEDA_IDENTITY_CLIENT_ID }}
+          PROM_QUERY_ENDPOINT: ${{ vars.PROM_QUERY_ENDPOINT }}
+
+      - name: Wait for rollout
+        run: kubectl rollout status deployment/"$APP" -n "$NS" --timeout=5m
+
+      # Port-forward rather than a throwaway pod: the lab cluster has no internet egress, so it
+      # cannot pull a utility image from mcr.microsoft.com to curl from. This needs nothing but
+      # the API server connection the runner already has.
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          kubectl port-forward "svc/$APP" 18080:80 -n "$NS" >/dev/null 2>&1 &
+          PF=$!
+          trap 'kill $PF 2>/dev/null || true' EXIT
+          for i in $(seq 1 15); do
+            sleep 2
+            if curl -fsS --max-time 5 "http://127.0.0.1:18080/health/ready" >/dev/null; then
+              echo "ready after $((i*2))s"; exit 0
+            fi
+          done
+          echo "::error::/health/ready never returned 200"; exit 1
+
+      # This block is the audit trail. Every number in the report has to be traceable to the
+      # exact harness build, replica count and scaling mode that produced it.
+      - name: Record deployment
+        if: always()
+        run: |
+          set +e
+          READY=$(kubectl get deployment "$APP" -n "$NS" -o jsonpath='{.status.readyReplicas}')
+          {
+            echo "### Mediator deployed - $ENV_NAME"
+            echo ""
+            echo "| field | value |"
+            echo "|---|---|"
+            echo "| environment | \`$ENV_NAME\` |"
+            echo "| image | \`${{ vars.ACR_NAME }}.azurecr.io/swift-mediator:${{ inputs.image_tag }}\` |"
+            echo "| scaling | \`${{ inputs.scaling }}\` |"
+            echo "| replicas requested | \`${{ inputs.scaling == 'pinned' && inputs.replicas || format('auto, threshold {0}', vars.KEDA_THRESHOLD) }}\` |"
+            echo "| replicas ready | \`${READY:-0}\` |"
+            echo "| deployed by | \`${{ github.actor }}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"

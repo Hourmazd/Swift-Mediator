@@ -1,0 +1,148 @@
+# DRAFT - Mediator build pipeline
+#
+# Split in two on purpose:
+#   build   -> GitHub-hosted runner, outside the lab. Has internet, so NuGet restore and the
+#              mcr.microsoft.com base images just work. Produces an image tarball artifact.
+#   publish -> self-hosted runner inside the lab VNet. Loads the tarball and pushes to the
+#              private ACR.
+#
+# Net effect: the only outbound the lab firewall has to allow is github.com. No nuget.org,
+# no mcr.microsoft.com, no package CDN.
+#
+# There is deliberately no environment input here. One image is built and published once, and
+# every environment deploys that same artifact with its own configuration injected at deploy
+# time. Building per environment would forfeit the only basis we have for claiming the harness
+# was identical across vendors, which is the claim the whole comparison rests on. Environment
+# selection lives in deploy.yml, which accepts several at once.
+#
+# Setup needed:
+#   repo variables: ACR_NAME
+#   repo secrets:   AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID
+#   a self-hosted runner labelled [self-hosted, euroclear-lab]
+
+name: build
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**", ".idea/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  IMAGE_NAME: swift-mediator
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ steps.meta.outputs.tag }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Derive immutable tag
+        id: meta
+        run: echo "tag=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+
+      # global.json pins 10.0.302, so global-json-file keeps the runner honest.
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Restore
+        run: dotnet restore Mediator.slnx
+
+      # TreatWarningsAsErrors is on in Directory.Build.props, so a warning fails here.
+      - name: Build
+        run: dotnet build Mediator.slnx -c Release --no-restore
+
+      # Both suites run with the in-memory bus and in-process backplane -
+      # no RabbitMQ, no Redis, no broker of any kind needed in CI.
+      - name: Unit tests
+        run: dotnet test tests/Mediator.Tests -c Release --no-build --logger "trx;LogFileName=unit.trx"
+
+      - name: Integration tests
+        run: dotnet test tests/Mediator.Tests.Integration -c Release --no-build --logger "trx;LogFileName=integration.trx"
+
+      # NBomber scenarios in tests/Mediator.Tests.Performance are skipped unless RUN_PERF=1.
+      # Left out here on purpose - they belong in a nightly job once an environment exists.
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results
+          path: "**/TestResults/*.trx"
+          retention-days: 14
+
+      - name: Build image
+        if: github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          docker build \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            -t "${IMAGE_NAME}:${{ steps.meta.outputs.tag }}" .
+
+      - name: Save image
+        if: github.event_name != 'pull_request'
+        run: docker save "${IMAGE_NAME}:${{ steps.meta.outputs.tag }}" | gzip > image.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
+        with:
+          name: image-${{ steps.meta.outputs.tag }}
+          path: image.tar.gz
+          retention-days: 30
+
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: [self-hosted, euroclear-lab]
+
+    # Publishing is one action for all environments, so it gets one identity holding AcrPush and
+    # nothing else. It also has to be a GitHub Environment rather than repo-level secrets: the
+    # federated credentials are subject-scoped to "environment:<name>", so a job without an
+    # environment presents a token no credential matches and the login is rejected.
+    environment: build
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: image-${{ needs.build.outputs.image_tag }}
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Load and push to ACR
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.build.outputs.image_tag }}"
+          REF="${{ vars.ACR_NAME }}.azurecr.io/${IMAGE_NAME}:${TAG}"
+          gunzip -c image.tar.gz | docker load
+          docker tag "${IMAGE_NAME}:${TAG}" "$REF"
+          az acr login --name "${{ vars.ACR_NAME }}"
+          docker push "$REF"
+          echo "REF=$REF" >> "$GITHUB_ENV"
+
+      # No :latest tag. Every deploy names an exact commit, so any number in the final
+      # report can be traced back to the harness build that produced it.
+      - name: Summary
+        run: |
+          {
+            echo "### Mediator image published"
+            echo ""
+            echo "| field | value |"
+            echo "|---|---|"
+            echo "| image | \`${REF}\` |"
+            echo "| commit | \`${GITHUB_SHA}\` |"
+            echo ""
+            echo "Deploy with the **deploy** workflow, image_tag \`${{ needs.build.outputs.image_tag }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

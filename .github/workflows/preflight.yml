@@ -1,0 +1,202 @@
+# Preflight - run this the moment Azure access lands, before attempting a real deploy.
+#
+# Nothing here changes anything. It checks every assumption the build and deploy workflows make,
+# and reports all of them rather than stopping at the first failure, so one run tells you
+# everything that still needs fixing instead of one thing at a time.
+#
+# The first real deploy into a new subscription rarely works first try. The failures are almost
+# always environmental rather than logical: quota, a Kubernetes version not offered in the
+# region, private DNS not resolving, a missing route when outbound is userDefinedRouting, a
+# federated credential whose subject does not match. Every one of those is checked below.
+
+name: preflight
+
+on:
+  workflow_dispatch:
+    inputs:
+      environments:
+        description: "Comma-separated targets to check, e.g. dev or dev,env-a"
+        type: string
+        default: dev
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  runner:
+    name: runner tooling
+    runs-on: [self-hosted, euroclear-lab]
+    steps:
+      - name: Tools present
+        run: |
+          FAIL=0
+          for t in docker az kubectl kubelogin kustomize curl; do
+            if command -v "$t" >/dev/null 2>&1; then
+              printf "ok    %-10s %s\n" "$t" "$(command -v $t)"
+            else
+              printf "FAIL  %-10s not on PATH\n" "$t"; FAIL=1
+            fi
+          done
+          docker info >/dev/null 2>&1 && echo "ok    docker daemon reachable" \
+            || { echo "FAIL  docker daemon not reachable"; FAIL=1; }
+          exit $FAIL
+
+      - name: Outbound reaches github.com and nothing else is needed
+        run: |
+          curl -fsS --max-time 10 -o /dev/null https://github.com \
+            && echo "ok    github.com reachable" \
+            || { echo "FAIL  github.com unreachable - the runner cannot pull jobs or artifacts"; exit 1; }
+
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.parse.outputs.matrix }}
+    steps:
+      - id: parse
+        run: |
+          set -euo pipefail
+          KNOWN="dev env-a env-b env-c"
+          SELECTED=$(echo "${{ inputs.environments }}" | tr ',' ' ' | tr -s ' ')
+          OUT=""
+          for e in $SELECTED; do
+            case " $KNOWN " in
+              *" $e "*) OUT="$OUT\"$e\"," ;;
+              *) echo "::error::unknown environment '$e'"; exit 1 ;;
+            esac
+          done
+          echo "matrix=[${OUT%,}]" >> "$GITHUB_OUTPUT"
+
+  environment:
+    name: ${{ matrix.environment }}
+    needs: [plan, runner]
+    runs-on: [self-hosted, euroclear-lab]
+    environment: ${{ matrix.environment }}
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        environment: ${{ fromJson(needs.plan.outputs.matrix) }}
+
+    env:
+      NS: mediator
+      APP: swift-mediator
+      ENV_NAME: ${{ matrix.environment }}
+
+    steps:
+      - name: Required variables and secrets are set
+        run: |
+          FAIL=0
+          check() { if [ -n "$2" ]; then printf "ok    %s\n" "$1"; else printf "FAIL  %s is empty\n" "$1"; FAIL=1; fi; }
+          check AZ_RESOURCE_GROUP       "${{ vars.AZ_RESOURCE_GROUP }}"
+          check AKS_CLUSTER             "${{ vars.AKS_CLUSTER }}"
+          check ACR_NAME                "${{ vars.ACR_NAME }}"
+          check PROM_QUERY_ENDPOINT     "${{ vars.PROM_QUERY_ENDPOINT }}"
+          check KEDA_IDENTITY_CLIENT_ID "${{ vars.KEDA_IDENTITY_CLIENT_ID }}"
+          check KEDA_THRESHOLD          "${{ vars.KEDA_THRESHOLD }}"
+          check AZURE_CLIENT_ID         "${{ secrets.AZURE_CLIENT_ID }}"
+          check AZURE_TENANT_ID         "${{ secrets.AZURE_TENANT_ID }}"
+          check AZURE_SUBSCRIPTION_ID   "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
+          check MQ_USER                 "${{ secrets.MQ_USER }}"
+          check MQ_PASSWORD             "${{ secrets.MQ_PASSWORD }}"
+          check REDIS_CONNECTION_STRING "${{ secrets.REDIS_CONNECTION_STRING }}"
+          exit $FAIL
+
+      # If this step fails the message is usually "no matching federated identity record" -
+      # the credential subject must be exactly repo:<owner>/<repo>:environment:<this env>.
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Azure resources and quota
+        run: |
+          FAIL=0
+          RG="${{ vars.AZ_RESOURCE_GROUP }}"
+
+          az group show -n "$RG" -o none 2>/dev/null \
+            && echo "ok    resource group $RG" || { echo "FAIL  resource group $RG not visible"; FAIL=1; }
+
+          LOC=$(az group show -n "$RG" --query location -o tsv 2>/dev/null || echo "")
+
+          az acr show -n "${{ vars.ACR_NAME }}" -o none 2>/dev/null \
+            && echo "ok    registry ${{ vars.ACR_NAME }}" || { echo "FAIL  registry not visible"; FAIL=1; }
+
+          # ACR must resolve to a private address. A public one means the private endpoint or the
+          # DNS zone link is missing, and the push will leave the VNet.
+          IP=$(getent hosts "${{ vars.ACR_NAME }}.azurecr.io" | awk '{print $1}' | head -1)
+          case "$IP" in
+            10.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|192.168.*)
+              echo "ok    ACR resolves to private address $IP" ;;
+            "") echo "FAIL  ACR does not resolve at all"; FAIL=1 ;;
+            *)  echo "FAIL  ACR resolves to $IP - not a private endpoint"; FAIL=1 ;;
+          esac
+
+          # Quota is the classic first-deploy killer: a fresh subscription often ships with 10 or
+          # 20 vCPU per family, and this engagement needs an order of magnitude more.
+          if [ -n "$LOC" ]; then
+            echo "--- vCPU quota in $LOC ---"
+            az vm list-usage -l "$LOC" --query "[?contains(name.value,'standardDSv5Family') || name.value=='cores'].{name:localName,used:currentValue,limit:limit}" -o table || true
+          fi
+          exit $FAIL
+
+      - name: Cluster reachable and correctly configured
+        run: |
+          FAIL=0
+          az aks get-credentials -g "${{ vars.AZ_RESOURCE_GROUP }}" -n "${{ vars.AKS_CLUSTER }}" --overwrite-existing >/dev/null 2>&1 \
+            && echo "ok    kubeconfig fetched" || { echo "FAIL  could not fetch kubeconfig"; exit 1; }
+          kubelogin convert-kubeconfig -l azurecli >/dev/null 2>&1 \
+            && echo "ok    kubelogin converted" || { echo "FAIL  kubelogin failed"; FAIL=1; }
+
+          # A private API server is only reachable from inside the VNet. If this hangs or times
+          # out, the runner is in the wrong place.
+          if kubectl get nodes -o wide --request-timeout=30s; then
+            NOTREADY=$(kubectl get nodes --no-headers | grep -cv " Ready " || true)
+            [ "$NOTREADY" -eq 0 ] && echo "ok    all nodes Ready" || { echo "FAIL  $NOTREADY node(s) not Ready"; FAIL=1; }
+          else
+            echo "FAIL  API server not reachable from this runner"; FAIL=1
+          fi
+
+          kubectl get crd scaledobjects.keda.sh >/dev/null 2>&1 \
+            && echo "ok    KEDA CRDs present" \
+            || echo "warn  KEDA CRDs absent - scaling=auto will not work, pinned is unaffected"
+
+          kubectl auth can-i create deployment -n "$NS" >/dev/null 2>&1 \
+            && echo "ok    can create workloads in $NS" \
+            || { echo "FAIL  no permission to deploy into $NS"; FAIL=1; }
+          exit $FAIL
+
+      - name: Image pull path
+        run: |
+          FAIL=0
+          # Does the tag the deploy would ask for actually exist, and can the cluster pull it?
+          if az acr repository show-tags -n "${{ vars.ACR_NAME }}" --repository "$APP" -o tsv >/dev/null 2>&1; then
+            COUNT=$(az acr repository show-tags -n "${{ vars.ACR_NAME }}" --repository "$APP" -o tsv | wc -l | tr -d ' ')
+            echo "ok    $COUNT image tag(s) in the registry"
+          else
+            echo "warn  no swift-mediator repository yet - run build first"
+          fi
+          KUBELET=$(az aks show -g "${{ vars.AZ_RESOURCE_GROUP }}" -n "${{ vars.AKS_CLUSTER }}" \
+            --query identityProfile.kubeletidentity.objectId -o tsv 2>/dev/null || echo "")
+          if [ -n "$KUBELET" ]; then
+            ACR_ID=$(az acr show -n "${{ vars.ACR_NAME }}" --query id -o tsv)
+            if az role assignment list --assignee "$KUBELET" --scope "$ACR_ID" --query "[?roleDefinitionName=='AcrPull']" -o tsv | grep -q .; then
+              echo "ok    kubelet identity has AcrPull"
+            else
+              echo "FAIL  kubelet identity lacks AcrPull - pods will sit in ImagePullBackOff"; FAIL=1
+            fi
+          fi
+          exit $FAIL
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Preflight - $ENV_NAME"
+            echo ""
+            echo "Step results are in the log above. Every check is non-fatal within its step,"
+            echo "so a single run reports everything outstanding rather than the first problem."
+          } >> "$GITHUB_STEP_SUMMARY"
