@@ -98,6 +98,17 @@ jobs:
           docker push "$REF"
           echo "REF=$REF" >> "$GITHUB_ENV"
 
+      - name: Build and push simulator image
+        if: github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          REF="${{ vars.ACR_LOGIN_SERVER }}/swift-simulator:${{ steps.meta.outputs.tag }}"
+          docker build --platform linux/amd64 \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            -f tools/SwiftMessagingHubSimulator/Dockerfile \
+            -t "$REF" .
+          docker push "$REF"
+
       - name: Summary
         if: github.event_name != 'pull_request'
         run: |

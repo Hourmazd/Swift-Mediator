@@ -26,7 +26,7 @@ jobs:
       - id: parse
         run: |
           set -euo pipefail
-          KNOWN="ey env-a env-b env-c"
+          KNOWN="env-test env-cgi env-swift env-intercope"
           SELECTED=$(echo "${{ inputs.environments }}" | tr ',' ' ' | tr -s ' ')
           OUT=""
           for e in $SELECTED; do

@@ -1,19 +1,17 @@
-# Deploy the mediator to a host in the lab.
+# Deploy the mediator stack to a target environment VM.
 #
-# Manual only. Runs on a self-hosted runner installed on the target machine, so the deploy is
-# local to the host and needs no inbound path into the lab. That is also the only option
-# available: driving a deployment from a GitHub-hosted runner would need an Azure identity, and
-# our access can create neither a role assignment nor an app registration.
+# Manual only. Runs on the self-hosted runner which is on the same private VNet as the mediator
+# VMs. The runner SSHes into each target VM by private IP and drives docker compose there.
+# No public IPs are required on any mediator VM.
 #
-# The container is pulled from the registry by immutable commit tag and run under Docker. The
-# previous container is stopped and removed first, so a rollback is redeploying the previous
-# tag - nothing is mutated in place.
+# Runner prerequisite: rsync must be installed (sudo apt install rsync).
 #
 # Required, per GitHub Environment:
-#   variable  ACR_LOGIN_SERVER, HOST_PORT, BUS_PROVIDER, BACKPLANE_PROVIDER
-#   secret    ACR_USERNAME, ACR_PASSWORD
-#   secret    MQ_CONNECTION_STRING, MQ_USER, MQ_PASSWORD, REDIS_CONNECTION_STRING   (when not InMemory)
-#   variable  MQ_HOST, MQ_PORT, MQ_CHANNEL, MQ_QUEUE_MANAGER, INJECT_QUEUE, CAPTURE_QUEUE
+#   variable  ACR_LOGIN_SERVER, HOST_PORT, VM_HOST, VM_USER
+#   secret    ACR_USERNAME, ACR_PASSWORD, VM_SSH_KEY
+#   optional  BUS_PROVIDER, INJECT_QUEUE, CAPTURE_QUEUE, BACKPLANE_PROVIDER,
+#             MEDIATOR_*, SIMULATOR_*, BACKPLANE_*, IBM_MQ_* (all have defaults)
+#   secret    MQ_CONNECTION_STRING, IBM_MQ_PASSWORD (only for non-default bus)
 
 name: deploy
 
@@ -21,9 +19,9 @@ on:
   workflow_dispatch:
     inputs:
       environments:
-        description: "Comma-separated targets, e.g. ey or ey,env-a"
+        description: "Comma-separated targets, e.g. env-a or env-a,env-b"
         type: string
-        default: ey
+        default: env-cgi
         required: true
       image_tag:
         description: "Image tag from a build run (12-char commit sha)"
@@ -34,8 +32,6 @@ permissions:
   contents: read
 
 jobs:
-  # Rejects anything that is not a known environment before a single command runs against a
-  # host - the value feeds straight into credential lookups.
   plan:
     runs-on: ubuntu-latest
     outputs:
@@ -44,7 +40,7 @@ jobs:
       - id: parse
         run: |
           set -euo pipefail
-          KNOWN="ey env-a env-b env-c"
+          KNOWN="env-test env-cgi env-swift env-intercope"
           SELECTED=$(echo "${{ inputs.environments }}" | tr ',' ' ' | tr -s ' ')
           OUT=""
           for e in $SELECTED; do
@@ -75,91 +71,94 @@ jobs:
       cancel-in-progress: false
 
     env:
-      APP: swift-mediator
       ENV_NAME: ${{ matrix.environment }}
       PORT: ${{ vars.HOST_PORT || '8080' }}
+      VM_HOST: ${{ vars.VM_HOST }}
+      VM_USER: ${{ vars.VM_USER }}
+      DEPLOY_DIR: /opt/swift-mediator
 
     steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure SSH
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.VM_SSH_KEY }}" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          printf 'Host %s\n  IdentityFile ~/.ssh/id_deploy\n  StrictHostKeyChecking no\n  UserKnownHostsFile /dev/null\n' \
+            "$VM_HOST" >> ~/.ssh/config
+
+      - name: Sync deploy files
+        run: |
+          ssh "$VM_USER@$VM_HOST" "mkdir -p $DEPLOY_DIR"
+          rsync -az --delete deploy/ "$VM_USER@$VM_HOST:$DEPLOY_DIR/"
+
+      - name: Write configuration
+        run: |
+          ssh "$VM_USER@$VM_HOST" "umask 077; cat > $DEPLOY_DIR/.env" << 'ENVEOF'
+          COMPOSE_PROJECT_NAME=mediator
+          ACR_LOGIN_SERVER=${{ vars.ACR_LOGIN_SERVER }}
+          IMAGE_TAG=${{ inputs.image_tag }}
+          HOST_PORT=${{ vars.HOST_PORT || '8080' }}
+          BUS_PROVIDER=${{ vars.BUS_PROVIDER || 'RabbitMq' }}
+          MQ_CONNECTION_STRING=${{ secrets.MQ_CONNECTION_STRING }}
+          INJECT_QUEUE=${{ vars.INJECT_QUEUE || 'mediator.inject' }}
+          CAPTURE_QUEUE=${{ vars.CAPTURE_QUEUE || 'mediator.capture' }}
+          BACKPLANE_PROVIDER=${{ vars.BACKPLANE_PROVIDER || 'Redis' }}
+          REDIS_CONNECTION_STRING=${{ vars.REDIS_CONNECTION_STRING || 'redis:6379' }}
+          BACKPLANE_CHANNEL=${{ vars.BACKPLANE_CHANNEL || 'mediator:completions' }}
+          BACKPLANE_PER_INSTANCE_CHANNEL=${{ vars.BACKPLANE_PER_INSTANCE_CHANNEL || 'false' }}
+          MEDIATOR_DEFAULT_TIMEOUT_MS=${{ vars.MEDIATOR_DEFAULT_TIMEOUT_MS || '30000' }}
+          MEDIATOR_MAX_TIMEOUT_MS=${{ vars.MEDIATOR_MAX_TIMEOUT_MS || '60000' }}
+          MEDIATOR_MAX_PENDING_REQUESTS=${{ vars.MEDIATOR_MAX_PENDING_REQUESTS || '10000' }}
+          MEDIATOR_SHUTDOWN_DRAIN_TIMEOUT_MS=${{ vars.MEDIATOR_SHUTDOWN_DRAIN_TIMEOUT_MS || '30000' }}
+          SIMULATOR_CONSUMER_COUNT=${{ vars.SIMULATOR_CONSUMER_COUNT || '4' }}
+          SIMULATOR_MIN_LATENCY_MS=${{ vars.SIMULATOR_MIN_LATENCY_MS || '10' }}
+          SIMULATOR_MAX_LATENCY_MS=${{ vars.SIMULATOR_MAX_LATENCY_MS || '50' }}
+          IBM_MQ_HOST=${{ vars.IBM_MQ_HOST || '' }}
+          IBM_MQ_PORT=${{ vars.IBM_MQ_PORT || '1414' }}
+          IBM_MQ_CHANNEL=${{ vars.IBM_MQ_CHANNEL || 'DEV.APP.SVRCONN' }}
+          IBM_MQ_QUEUE_MANAGER=${{ vars.IBM_MQ_QUEUE_MANAGER || 'QM1' }}
+          IBM_MQ_USER_ID=${{ vars.IBM_MQ_USER_ID || 'app' }}
+          IBM_MQ_PASSWORD=${{ secrets.IBM_MQ_PASSWORD }}
+          IBM_MQ_CAPTURE_SESSION_COUNT=${{ vars.IBM_MQ_CAPTURE_SESSION_COUNT || '2' }}
+          ENVEOF
+
       - name: Registry login
         run: |
           echo "${{ secrets.ACR_PASSWORD }}" \
-            | docker login "${{ vars.ACR_LOGIN_SERVER }}" \
-                --username "${{ secrets.ACR_USERNAME }}" --password-stdin
+            | ssh "$VM_USER@$VM_HOST" \
+                "docker login '${{ vars.ACR_LOGIN_SERVER }}' --username '${{ secrets.ACR_USERNAME }}' --password-stdin"
 
-      - name: Pull image
+      - name: Deploy
         run: |
           set -euo pipefail
-          REF="${{ vars.ACR_LOGIN_SERVER }}/$APP:${{ inputs.image_tag }}"
-          docker pull "$REF"
-          echo "REF=$REF" >> "$GITHUB_ENV"
-
-      # Written to a file rather than passed as -e arguments so credentials never appear in the
-      # process list on the host.
-      - name: Compose configuration
-        run: |
-          set -euo pipefail
-          umask 077
-          ENVFILE="$RUNNER_TEMP/mediator.env"
-          {
-            echo "Bus__Provider=${{ vars.BUS_PROVIDER || 'InMemory' }}"
-            echo "Backplane__Provider=${{ vars.BACKPLANE_PROVIDER || 'InProcess' }}"
-            echo "Bus__InjectQueue=${{ vars.INJECT_QUEUE }}"
-            echo "Bus__CaptureQueue=${{ vars.CAPTURE_QUEUE }}"
-            echo "Bus__ConnectionString=${{ secrets.MQ_CONNECTION_STRING }}"
-            echo "Bus__IbmMq__Host=${{ vars.MQ_HOST }}"
-            echo "Bus__IbmMq__Port=${{ vars.MQ_PORT || '1414' }}"
-            echo "Bus__IbmMq__Channel=${{ vars.MQ_CHANNEL }}"
-            echo "Bus__IbmMq__QueueManager=${{ vars.MQ_QUEUE_MANAGER }}"
-            echo "Bus__IbmMq__UserId=${{ secrets.MQ_USER }}"
-            echo "Bus__IbmMq__Password=${{ secrets.MQ_PASSWORD }}"
-            echo "Backplane__ConnectionString=${{ secrets.REDIS_CONNECTION_STRING }}"
-            echo "ASPNETCORE_HTTP_PORTS=8080"
-            echo "DOTNET_GCServer=1"
-          } > "$ENVFILE"
-          echo "ENVFILE=$ENVFILE" >> "$GITHUB_ENV"
-
-      - name: Replace container
-        run: |
-          set -euo pipefail
-          docker rm -f "$APP" >/dev/null 2>&1 || true
-          docker run -d \
-            --name "$APP" \
-            --restart unless-stopped \
-            --env-file "$ENVFILE" \
-            -p "${PORT}:8080" \
-            --health-cmd 'curl -fsS http://localhost:8080/health/live || exit 1' \
-            --health-interval 10s \
-            "$REF"
-          rm -f "$ENVFILE"
+          ssh "$VM_USER@$VM_HOST" "
+            set -euo pipefail
+            cd $DEPLOY_DIR
+            docker compose pull
+            docker compose up -d --remove-orphans
+          "
 
       - name: Wait for ready
         run: |
           set -euo pipefail
           for i in $(seq 1 30); do
-            if curl -fsS --max-time 5 "http://localhost:${PORT}/health/ready" >/dev/null; then
+            if curl -fsS --max-time 5 "http://${VM_HOST}:${PORT}/health/ready" >/dev/null; then
               echo "ready after $((i*2))s"; exit 0
             fi
             sleep 2
           done
           echo "::error::/health/ready never returned 200"
-          docker logs --tail 50 "$APP" || true
+          ssh "$VM_USER@$VM_HOST" "cd $DEPLOY_DIR && docker compose logs --tail 50" || true
           exit 1
 
-      # A started container is not a working one. With the in-memory bus the service runs its own
-      # vendor simulation, so a real round trip proves validation, correlation and completion on
-      # the deployed binary. Against a real broker there is nothing to answer yet, so the check
-      # is limited to readiness until a vendor queue exists.
       - name: Round trip
         run: |
           set -euo pipefail
-          PROVIDER="${{ vars.BUS_PROVIDER || 'InMemory' }}"
-          if [ "$PROVIDER" != "InMemory" ]; then
-            echo "bus is $PROVIDER - skipping round trip, readiness is the check"
-            exit 0
-          fi
-          UETR=$(cat /proc/sys/kernel/random/uuid)
+          UETR=$(uuidgen | tr '[:upper:]' '[:lower:]')
           CODE=$(curl -s -o /tmp/rt.json -w '%{http_code}' --max-time 15 \
-            -X POST "http://localhost:${PORT}/v1/messages" \
+            -X POST "http://${VM_HOST}:${PORT}/v1/messages" \
             -H 'Content-Type: application/json' \
             -d "{\"uetr\":\"$UETR\",\"payload\":\"{3:{121:$UETR}}{4:\\n-}\",\"format\":0,\"timeoutMs\":10000}")
           [ "$CODE" = "200" ] || { echo "::error::round trip returned $CODE"; cat /tmp/rt.json; exit 1; }
@@ -170,16 +169,19 @@ jobs:
         if: always()
         run: |
           set +e
-          STATE=$(docker inspect -f '{{.State.Status}}' "$APP" 2>/dev/null)
+          STATE=$(ssh "$VM_USER@$VM_HOST" "cd $DEPLOY_DIR && docker compose ps --format 'table {{.Service}}\t{{.State}}'" 2>/dev/null || echo "unavailable")
           {
             echo "### Mediator deployed - $ENV_NAME"
             echo ""
             echo "| field | value |"
             echo "|---|---|"
             echo "| environment | \`$ENV_NAME\` |"
-            echo "| image | \`${REF:-unknown}\` |"
-            echo "| container | \`${STATE:-absent}\` |"
-            echo "| bus | \`${{ vars.BUS_PROVIDER || 'InMemory' }}\` |"
+            echo "| image | \`${{ vars.ACR_LOGIN_SERVER }}/swift-mediator:${{ inputs.image_tag }}\` |"
+            echo "| bus | \`${{ vars.BUS_PROVIDER || 'RabbitMq' }}\` |"
             echo "| port | \`${PORT}\` |"
             echo "| deployed by | \`${{ github.actor }}\` |"
+            echo ""
+            echo "\`\`\`"
+            echo "$STATE"
+            echo "\`\`\`"
           } >> "$GITHUB_STEP_SUMMARY"
