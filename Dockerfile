@@ -1,4 +1,8 @@
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+# Pinned to the SDK band that global.json requires. The floating 10.0 tag moved to the 10.0.400
+# band, and global.json pins 10.0.302 with rollForward: latestPatch, which only rolls within
+# 10.0.3xx - so the floating tag stopped satisfying it and restore failed with exit 155.
+# A benchmark artifact should be built by a known compiler anyway.
+FROM mcr.microsoft.com/dotnet/sdk:10.0.302 AS build
 WORKDIR /src
 COPY global.json .
 COPY Directory.Build.props .

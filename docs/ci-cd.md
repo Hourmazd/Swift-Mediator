@@ -1,133 +1,110 @@
 # CI/CD
 
-Two workflows, deliberately separate: build once, deploy many.
+Build once, deploy many. Three workflows: `build`, `deploy`, `preflight`.
 
-## Why build and publish are split across two runners
+> The Kubernetes manifests under `k8s/` and `docs/autoscaling.md` describe a deferred path. The
+> lab subscription has no cluster, `Microsoft.App` cannot be registered, and the regional vCPU
+> pool is nearly full — so the mediator runs as a container on a host instead. The manifests are
+> kept because they are correct and will be useful if that changes.
 
-`dotnet restore` reaches nuget.org and the Dockerfile pulls `mcr.microsoft.com`. The target lab
-has no internet egress, so building inside it would mean allowlisting nuget.org,
-mcr.microsoft.com and the whole transitive package set through the firewall.
+## build
 
-So `build.yml` has two jobs:
+Runs entirely on a GitHub-hosted runner: restore, build, unit tests, integration tests, then
+builds the image and pushes it to the registry. The registry has a public endpoint, so no
+self-hosted runner is involved in building.
 
-| Job | Runner | Does |
-|---|---|---|
-| `build` | `ubuntu-latest`, outside the lab | restore, build, unit + integration tests, `docker build`, upload the image as a tarball artifact |
-| `publish` | self-hosted, inside the lab VNet | download the artifact, `docker load`, push to the private ACR |
+Images are tagged with the 12-character commit SHA. There is no `latest` tag on purpose — any
+number in a performance report has to be traceable to the exact build that produced it.
 
-The only outbound the lab needs is **github.com**. The same runner is required anyway for
-`kubectl` against a private AKS cluster.
+Two things in this workflow are load-bearing and easy to mistake for noise:
 
-Images are tagged with the 12-character commit SHA. There is no `latest` tag on purpose: any
-number in a performance report has to be traceable to the exact harness build that produced it.
+**The integration test step pins the bus.** `appsettings.Development.json` selects RabbitMq, and
+`WebApplicationFactory` runs the host as Development, so without `Bus__Provider=InMemory` the
+suite needs a live broker and two tests fail on a 30-second timeout. Pinning it in the workflow
+keeps CI dependency-free — NFR N14, CI green with no external broker or Redis — without changing
+application config.
 
-The NBomber scenarios in `tests/Mediator.Tests.Performance` stay out of the build - they are
-skipped unless `RUN_PERF=1` and belong in a scheduled job once an environment exists.
+**The Dockerfile pins the SDK image.** The floating `mcr.microsoft.com/dotnet/sdk:10.0` tag moved
+to the 10.0.400 band while `global.json` pins 10.0.302 with `rollForward: latestPatch`, which
+only rolls inside 10.0.3xx. The floating tag stopped satisfying it and `dotnet restore` began
+failing with exit 155 — inside the container only, since `setup-dotnet` installs the pinned SDK
+explicitly. Pinning the builder image fixes it and makes the artifact reproducible.
 
-## Deploying
+## deploy
 
-`deploy.yml` is manual only and takes four inputs: environments, image tag, scaling mode and
-replica count.
-
-Environments are a comma-separated list, so one run can target one environment or all of them.
-Each becomes its own job with its own GitHub Environment, its own credentials, its own
-deployment history and an optional approval gate. They run one at a time: if a deploy is going
-to fail, better it fails on the first environment than on all three.
+Manual only. Takes a comma-separated list of environments and an explicit image tag, and runs on
+a self-hosted runner installed on the target host — so the deploy is local to that host and needs
+no inbound path into the lab.
 
 ```
 Actions -> deploy -> Run workflow
-  environments: env-a              (or: env-a,env-b,env-c)
-  image_tag:    a1b2c3d4e5f6       (from a build run)
-  scaling:      pinned
-  replicas:     2
+  environments: ey
+  image_tag:    185611c2fc1a
 ```
 
-Unknown names are rejected before anything is deployed - the input feeds straight into resource
-names and credential lookups.
+Each environment becomes its own job with its own credentials, history, concurrency group and
+optional approval gate. They run one at a time. Unknown names are rejected before a single
+command touches a host.
 
-Every run writes the image, replica count, scaling mode and rollout result to the job summary.
-That is the record of which configuration produced which result.
+Steps: log in to the registry, pull by tag, write the configuration to a file (not to the process
+list), replace the container, wait for readiness, then prove it works. Nothing is mutated in
+place, so **rolling back is redeploying the previous tag**.
 
-## Scaling modes
+### Why credentials rather than OIDC
 
-| Mode | Behaviour | When |
-|---|---|---|
-| `pinned` | ScaledObject and HPA removed, fixed replica count | every measured run |
-| `auto` | KEDA ScaledObject applied, threshold from `KEDA_THRESHOLD` | calibration only |
+Our subscription access is Contributor at resource-group scope, which carries
+`Microsoft.Authorization/*/Write` in `notActions`, and directory queries are denied. We can create
+neither a role assignment nor an app registration, so a federated identity would have nothing it
+could be granted. Registry admin credentials are the only mechanism available. Worth revisiting
+if the access model changes.
 
-How to choose the threshold, and why the one that used to be hard-coded could never fire, is in
-[autoscaling.md](autoscaling.md).
+## preflight
 
-`pinned` is the default, and it matters. A pod that starts mid-run is cold - JIT, connection
-pool, MQ channel handshake - and that latency spike is indistinguishable from the system under
-test struggling. A run that scaled 2 to 5 pods is also not comparable with one that scaled 2 to
-3, which defeats the purpose of benchmarking several products against each other.
+Changes nothing. Checks tooling on the host, that the runner user can use Docker, that every
+variable and secret is present, that the registry accepts a login from that host, the state of
+any existing container, and whether the port is free. Checks are non-fatal within a step, so one
+run reports everything outstanding rather than the first thing to go wrong.
 
-Calibrate with `auto` against a null sink to find the replica count the target rate needs, then
-pin that number, use the same number everywhere, and record it.
+Run it against a host before the first deploy to it.
 
-The workflow enforces the mode rather than trusting the manifests: `hpa.yaml` and
-`keda-scaledobject.yaml` both target the same Deployment, and KEDA creates its own HPA
-underneath, so applying both leaves two controllers fighting over one replica count.
+## Proving a deploy, not just completing one
 
-## Configuration per environment
+A started container is not a working one. With the in-memory bus the service runs its own
+in-process vendor simulation, so the deploy posts a real message and requires a 200 with the same
+UETR back. That exercises validation, correlation, the completion path and timeout handling on
+the deployed binary, on the real host, with no broker and no vendor involved.
 
-`k8s/base/` is the kustomize base; `k8s/overlays/<env>/` holds the differences, which should be
-limited to the broker the mediator points at and the queue names. Everything else - resource
-limits, probes, timeouts - stays in the base so the harness is provably identical everywhere.
-
-The same image is deployed to every environment. Configuration is injected at deploy time, never
-baked in at build.
-
-Environment names are neutral (`env-a`, `env-b`, `env-c`) and the mapping to a specific target is
-held outside the repository.
+Once a target is pointed at a real broker there is nothing on the other side to answer yet, so
+the check falls back to readiness. That is deliberate: the round trip is a statement about our
+harness, not about the vendor.
 
 ## Required configuration
 
-`build` environment — used by the publish job, one identity holding `AcrPush` and nothing else:
+Repository level:
 
 | Kind | Name |
 |---|---|
-| Variable | `ACR_NAME` |
-| Secret | `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` |
+| Variable | `ACR_LOGIN_SERVER` |
+| Secret | `ACR_USERNAME`, `ACR_PASSWORD` |
 
-It has to be an environment rather than repository-level secrets. Federated credentials are
-subject-scoped to `repo:<owner>/<repo>:environment:<name>`, so a job with no environment presents
-a token that no credential matches and the login is rejected.
-
-Per environment (`dev`, `env-a`, `env-b`, `env-c`):
+Per environment (`ey`, `env-a`, `env-b`, `env-c`):
 
 | Kind | Name |
 |---|---|
-| Variable | `AZ_RESOURCE_GROUP`, `AKS_CLUSTER`, `ACR_NAME`, `KEDA_THRESHOLD`, `KEDA_IDENTITY_CLIENT_ID`, `PROM_QUERY_ENDPOINT` |
-| Secret | `AZURE_*` as above, `MQ_USER`, `MQ_PASSWORD`, `MQ_CONNECTION_STRING`, `REDIS_CONNECTION_STRING` |
+| Variable | `ACR_LOGIN_SERVER`, `HOST_PORT`, `BUS_PROVIDER`, `BACKPLANE_PROVIDER` |
+| Secret | `ACR_USERNAME`, `ACR_PASSWORD` |
 
-`MQ_USER` and `MQ_PASSWORD` become `Bus__IbmMq__UserId` and `Bus__IbmMq__Password` in the
-cluster secret. Note the prefix: `IbmMqOptions` binds to the `Bus:IbmMq` section, so every IBM MQ
-setting is `Bus__IbmMq__*`, not `IbmMq__*`. Options are validated at startup, so getting this
-wrong fails the pod immediately rather than at first message.
+And, once a target talks to a real broker:
 
-`MQ_CONNECTION_STRING` is only read by the RabbitMQ adapter, so it is unused in the IBM MQ
-environments, and the IBM MQ settings are unused in `dev`.
+| Kind | Name |
+|---|---|
+| Variable | `MQ_HOST`, `MQ_PORT`, `MQ_CHANNEL`, `MQ_QUEUE_MANAGER`, `INJECT_QUEUE`, `CAPTURE_QUEUE` |
+| Secret | `MQ_USER`, `MQ_PASSWORD`, `MQ_CONNECTION_STRING`, `REDIS_CONNECTION_STRING` |
 
-Authentication is OIDC federated credentials - no stored service principal passwords - with a
-separate identity per environment, each scoped to its own resource group. A deploy targeting one
-environment must not be technically capable of touching another.
+`MQ_USER` and `MQ_PASSWORD` become `Bus__IbmMq__UserId` and `Bus__IbmMq__Password`. Note the
+prefix: `IbmMqOptions` binds to the `Bus:IbmMq` section, so every IBM MQ setting is
+`Bus__IbmMq__*`, not `IbmMq__*`. Options are validated at startup, so getting this wrong fails
+the container immediately rather than at the first message.
 
-`MQ_CONNECTION_STRING` and `REDIS_CONNECTION_STRING` are an interim measure. The intended end
-state is Azure Key Vault with the Secrets Store CSI driver, so credentials never pass through
-GitHub or land in a cluster manifest.
-
-A self-hosted runner labelled `euroclear-lab` must exist inside the lab VNet, with `docker`,
-`kubectl`, `kubelogin` and `kustomize` available.
-
-## Preflight
-
-`preflight.yml` changes nothing and checks everything the other two workflows assume: tooling on
-the runner, outbound to github.com, that every variable and secret is set, that the federated
-credential subject matches, that the private endpoints resolve to private addresses, that the
-cluster is reachable and its nodes are Ready, that KEDA's CRDs exist, that the kubelet identity
-holds `AcrPull`, and what the vCPU quota actually is.
-
-Run it against each environment before the first deploy. Checks are non-fatal within a step, so
-one run reports everything outstanding rather than the first thing to go wrong.
+A self-hosted runner labelled `euroclear-lab` must exist on each target host, with Docker and
+curl available and the runner user in the `docker` group.
