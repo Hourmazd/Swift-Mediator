@@ -23,7 +23,15 @@ public sealed class InMemoryBusInitializer : IHostedService, IDisposable
     // also observes its cancellation instead of leaving it on an orphaned task.
     public async Task StopAsync(CancellationToken cancellationToken)
     {
-        await _cts.CancelAsync().ConfigureAwait(false);
+        try
+        {
+            await _cts.CancelAsync().ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            // Dispose was called before StopAsync; the CTS is already cancelled and cleaned up.
+            return;
+        }
 
         if (_simulation is null) return;
 
@@ -37,5 +45,9 @@ public sealed class InMemoryBusInitializer : IHostedService, IDisposable
         }
     }
 
-    public void Dispose() => _cts.Dispose();
+    public void Dispose()
+    {
+        _cts.Cancel();
+        _cts.Dispose();
+    }
 }
