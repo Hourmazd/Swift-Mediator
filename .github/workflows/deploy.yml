@@ -60,6 +60,9 @@ jobs:
     needs: plan
     runs-on: self-hosted
     environment: ${{ matrix.environment }}
+    defaults:
+      run:
+        shell: bash
 
     strategy:
       fail-fast: false
