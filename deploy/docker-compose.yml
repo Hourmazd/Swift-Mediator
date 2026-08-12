@@ -33,7 +33,7 @@ services:
       Bus__IbmMq__Password: "${IBM_MQ_PASSWORD:-}"
       Bus__IbmMq__CaptureSessionCount: "${IBM_MQ_CAPTURE_SESSION_COUNT:-2}"
       Backplane__Provider: "${BACKPLANE_PROVIDER:-Redis}"
-      Backplane__ConnectionString: "${REDIS_CONNECTION_STRING:-redis:6379}"
+      Backplane__ConnectionString: "${REDIS_CONNECTION_STRING:-redis:6379,abortConnect=false}"
       Backplane__Channel: "${BACKPLANE_CHANNEL:-mediator:completions}"
       Backplane__PerInstanceChannel: "${BACKPLANE_PER_INSTANCE_CHANNEL:-false}"
       ASPNETCORE_HTTP_PORTS: "8080"
