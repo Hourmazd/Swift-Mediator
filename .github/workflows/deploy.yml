@@ -1,28 +1,19 @@
-# Mediator deploy pipeline.
+# Deploy the mediator to a host in the lab.
 #
-# Manual only. Deploys one explicit image tag to one or more environments, and enforces the
-# scaling mode.
+# Manual only. Runs on a self-hosted runner installed on the target machine, so the deploy is
+# local to the host and needs no inbound path into the lab. That is also the only option
+# available: driving a deployment from a GitHub-hosted runner would need an Azure identity, and
+# our access can create neither a role assignment nor an app registration.
 #
-# Environments are selected at run time as a comma-separated list, and each one becomes its own
-# job with its own GitHub Environment, its own credentials and its own deployment history. They
-# run one at a time: if a deploy is going to fail, it should fail on the first environment
-# rather than on all three.
+# The container is pulled from the registry by immutable commit tag and run under Docker. The
+# previous container is stopped and removed first, so a rollback is redeploying the previous
+# tag - nothing is mutated in place.
 #
-# scaling = pinned -> fixed replica count, ScaledObject and HPA removed. Use for every measured
-#                     run. A pod starting mid-run is cold, and that latency spike gets read as
-#                     the vendor's hub struggling.
-# scaling = auto   -> KEDA ScaledObject applied. Calibration only.
-#
-# Never both scalers at once: hpa.yaml and keda-scaledobject.yaml target the same Deployment and
-# KEDA creates its own HPA underneath. Two controllers, one replica count, endless flapping.
-#
-# Setup needed:
-#   GitHub Environments: dev, env-a, env-b, env-c - each with its own OIDC identity scoped to
-#   its own resource group only.
-#   Per-environment vars:    AZ_RESOURCE_GROUP, AKS_CLUSTER, ACR_NAME,
-#                            KEDA_THRESHOLD, KEDA_IDENTITY_CLIENT_ID, PROM_QUERY_ENDPOINT
-#   Per-environment secrets: AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID,
-#                            MQ_USER, MQ_PASSWORD, MQ_CONNECTION_STRING, REDIS_CONNECTION_STRING
+# Required, per GitHub Environment:
+#   variable  ACR_LOGIN_SERVER, HOST_PORT, BUS_PROVIDER, BACKPLANE_PROVIDER
+#   secret    ACR_USERNAME, ACR_PASSWORD
+#   secret    MQ_CONNECTION_STRING, MQ_USER, MQ_PASSWORD, REDIS_CONNECTION_STRING   (when not InMemory)
+#   variable  MQ_HOST, MQ_PORT, MQ_CHANNEL, MQ_QUEUE_MANAGER, INJECT_QUEUE, CAPTURE_QUEUE
 
 name: deploy
 
@@ -30,31 +21,21 @@ on:
   workflow_dispatch:
     inputs:
       environments:
-        description: "Comma-separated targets, e.g. env-a or env-a,env-b,env-c"
+        description: "Comma-separated targets, e.g. ey or ey,env-a"
         type: string
-        default: dev
+        default: ey
         required: true
       image_tag:
         description: "Image tag from a build run (12-char commit sha)"
         type: string
         required: true
-      scaling:
-        description: "pinned for measured runs, auto for calibration"
-        type: choice
-        options: [pinned, auto]
-        default: pinned
-      replicas:
-        description: "Replica count when scaling = pinned"
-        type: string
-        default: "2"
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
-  # Turns the free-text list into a matrix, and rejects anything that is not a known
-  # environment - the input feeds directly into resource names and credentials.
+  # Rejects anything that is not a known environment before a single command runs against a
+  # host - the value feeds straight into credential lookups.
   plan:
     runs-on: ubuntu-latest
     outputs:
@@ -63,7 +44,7 @@ jobs:
       - id: parse
         run: |
           set -euo pipefail
-          KNOWN="dev env-a env-b env-c"
+          KNOWN="ey env-a env-b env-c"
           SELECTED=$(echo "${{ inputs.environments }}" | tr ',' ' ' | tr -s ' ')
           OUT=""
           for e in $SELECTED; do
@@ -74,7 +55,6 @@ jobs:
           done
           [ -n "$OUT" ] || { echo "::error::no environments selected"; exit 1; }
           echo "matrix=[${OUT%,}]" >> "$GITHUB_OUTPUT"
-          echo "deploying to: $SELECTED"
 
   deploy:
     needs: plan
@@ -83,143 +63,120 @@ jobs:
 
     strategy:
       fail-fast: false
-      # One at a time. Three environments deploying in parallel onto one self-hosted runner
-      # would also mean three kubeconfigs fighting over the same file.
       max-parallel: 1
       matrix:
         environment: ${{ fromJson(needs.plan.outputs.matrix) }}
 
-    # Stops a redeploy landing in the middle of somebody's 24-hour run.
     concurrency:
       group: deploy-${{ matrix.environment }}
       cancel-in-progress: false
 
     env:
-      NS: mediator
       APP: swift-mediator
       ENV_NAME: ${{ matrix.environment }}
+      PORT: ${{ vars.HOST_PORT || '8080' }}
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Registry login
+        run: |
+          echo "${{ secrets.ACR_PASSWORD }}" \
+            | docker login "${{ vars.ACR_LOGIN_SERVER }}" \
+                --username "${{ secrets.ACR_USERNAME }}" --password-stdin
 
-      - name: Azure login (OIDC)
-        uses: azure/login@v2
-        with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-
-      - name: Verify image exists in ACR
+      - name: Pull image
         run: |
           set -euo pipefail
-          az acr repository show-tags \
-            --name "${{ vars.ACR_NAME }}" --repository "$APP" --output tsv \
-            | grep -qx "${{ inputs.image_tag }}" \
-            || { echo "::error::tag ${{ inputs.image_tag }} not in ACR - run build first"; exit 1; }
+          REF="${{ vars.ACR_LOGIN_SERVER }}/$APP:${{ inputs.image_tag }}"
+          docker pull "$REF"
+          echo "REF=$REF" >> "$GITHUB_ENV"
 
-      - name: Get cluster credentials
+      # Written to a file rather than passed as -e arguments so credentials never appear in the
+      # process list on the host.
+      - name: Compose configuration
         run: |
           set -euo pipefail
-          az aks get-credentials \
-            --resource-group "${{ vars.AZ_RESOURCE_GROUP }}" \
-            --name "${{ vars.AKS_CLUSTER }}" \
-            --overwrite-existing
-          kubelogin convert-kubeconfig -l azurecli
+          umask 077
+          ENVFILE="$RUNNER_TEMP/mediator.env"
+          {
+            echo "Bus__Provider=${{ vars.BUS_PROVIDER || 'InMemory' }}"
+            echo "Backplane__Provider=${{ vars.BACKPLANE_PROVIDER || 'InProcess' }}"
+            echo "Bus__InjectQueue=${{ vars.INJECT_QUEUE }}"
+            echo "Bus__CaptureQueue=${{ vars.CAPTURE_QUEUE }}"
+            echo "Bus__ConnectionString=${{ secrets.MQ_CONNECTION_STRING }}"
+            echo "Bus__IbmMq__Host=${{ vars.MQ_HOST }}"
+            echo "Bus__IbmMq__Port=${{ vars.MQ_PORT || '1414' }}"
+            echo "Bus__IbmMq__Channel=${{ vars.MQ_CHANNEL }}"
+            echo "Bus__IbmMq__QueueManager=${{ vars.MQ_QUEUE_MANAGER }}"
+            echo "Bus__IbmMq__UserId=${{ secrets.MQ_USER }}"
+            echo "Bus__IbmMq__Password=${{ secrets.MQ_PASSWORD }}"
+            echo "Backplane__ConnectionString=${{ secrets.REDIS_CONNECTION_STRING }}"
+            echo "ASPNETCORE_HTTP_PORTS=8080"
+            echo "DOTNET_GCServer=1"
+          } > "$ENVFILE"
+          echo "ENVFILE=$ENVFILE" >> "$GITHUB_ENV"
 
-      # Interim until Key Vault CSI is in place. Each environment has its own secrets, so
-      # nothing crosses between them.
-      #
-      # IbmMqOptions binds to the "Bus:IbmMq" section, so its env vars carry the Bus__IbmMq__
-      # prefix. UserId/Password are credentials and belong here, not in the overlay ConfigMap.
-      - name: Apply secrets
+      - name: Replace container
         run: |
           set -euo pipefail
-          kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f -
-          kubectl create secret generic swift-mediator-secrets -n "$NS" \
-            --from-literal=Bus__ConnectionString="${{ secrets.MQ_CONNECTION_STRING }}" \
-            --from-literal=Bus__IbmMq__UserId="${{ secrets.MQ_USER }}" \
-            --from-literal=Bus__IbmMq__Password="${{ secrets.MQ_PASSWORD }}" \
-            --from-literal=Backplane__ConnectionString="${{ secrets.REDIS_CONNECTION_STRING }}" \
-            --dry-run=client -o yaml | kubectl apply -f -
+          docker rm -f "$APP" >/dev/null 2>&1 || true
+          docker run -d \
+            --name "$APP" \
+            --restart unless-stopped \
+            --env-file "$ENVFILE" \
+            -p "${PORT}:8080" \
+            --health-cmd 'curl -fsS http://localhost:8080/health/live || exit 1' \
+            --health-interval 10s \
+            "$REF"
+          rm -f "$ENVFILE"
 
-      - name: Deploy overlay
+      - name: Wait for ready
         run: |
           set -euo pipefail
-          REF="${{ vars.ACR_NAME }}.azurecr.io/$APP:${{ inputs.image_tag }}"
-          cd "k8s/overlays/$ENV_NAME"
-          kustomize edit set image "swift-mediator=$REF"
-          # No -n here: the overlay already sets the namespace, and passing both means two
-          # sources of truth for where this lands.
-          kubectl apply -k .
-
-      - name: Enforce scaling mode
-        run: |
-          set -euo pipefail
-          if [ "${{ inputs.scaling }}" = "pinned" ]; then
-            # --ignore-not-found does not help when the CRD itself is absent - kubectl fails with
-            # "server doesn't have a resource type". Check for the type before asking for it.
-            if kubectl get crd scaledobjects.keda.sh >/dev/null 2>&1; then
-              kubectl delete scaledobject swift-mediator-scaledobject -n "$NS" --ignore-not-found
-            fi
-            kubectl delete hpa swift-mediator-hpa -n "$NS" --ignore-not-found
-            # give KEDA a moment to remove the HPA it owns before we set replicas
-            sleep 10
-            kubectl scale deployment "$APP" -n "$NS" --replicas="${{ inputs.replicas }}"
-          else
-            for v in KEDA_THRESHOLD KEDA_IDENTITY_CLIENT_ID PROM_QUERY_ENDPOINT; do
-              eval "val=\${$v}"
-              [ -n "$val" ] || { echo "::error::$v not set for $ENV_NAME - required for scaling=auto"; exit 1; }
-            done
-            kubectl delete hpa swift-mediator-hpa -n "$NS" --ignore-not-found
-            # The manifest is a template: the query endpoint and the identity are per
-            # environment, and the threshold has to be set from the profile being tested
-            # rather than left at a value the run will never reach.
-            sed -e "s#__PROM_QUERY_ENDPOINT__#${PROM_QUERY_ENDPOINT}#" \
-                -e "s#__KEDA_IDENTITY_CLIENT_ID__#${KEDA_IDENTITY_CLIENT_ID}#" \
-                -e "s#__THRESHOLD__#${KEDA_THRESHOLD}#" \
-                k8s/base/keda-scaledobject.yaml | kubectl apply -n "$NS" -f -
-          fi
-        env:
-          KEDA_THRESHOLD: ${{ vars.KEDA_THRESHOLD }}
-          KEDA_IDENTITY_CLIENT_ID: ${{ vars.KEDA_IDENTITY_CLIENT_ID }}
-          PROM_QUERY_ENDPOINT: ${{ vars.PROM_QUERY_ENDPOINT }}
-
-      - name: Wait for rollout
-        run: kubectl rollout status deployment/"$APP" -n "$NS" --timeout=5m
-
-      # Port-forward rather than a throwaway pod: the lab cluster has no internet egress, so it
-      # cannot pull a utility image from mcr.microsoft.com to curl from. This needs nothing but
-      # the API server connection the runner already has.
-      - name: Smoke test
-        run: |
-          set -euo pipefail
-          kubectl port-forward "svc/$APP" 18080:80 -n "$NS" >/dev/null 2>&1 &
-          PF=$!
-          trap 'kill $PF 2>/dev/null || true' EXIT
-          for i in $(seq 1 15); do
-            sleep 2
-            if curl -fsS --max-time 5 "http://127.0.0.1:18080/health/ready" >/dev/null; then
+          for i in $(seq 1 30); do
+            if curl -fsS --max-time 5 "http://localhost:${PORT}/health/ready" >/dev/null; then
               echo "ready after $((i*2))s"; exit 0
             fi
+            sleep 2
           done
-          echo "::error::/health/ready never returned 200"; exit 1
+          echo "::error::/health/ready never returned 200"
+          docker logs --tail 50 "$APP" || true
+          exit 1
 
-      # This block is the audit trail. Every number in the report has to be traceable to the
-      # exact harness build, replica count and scaling mode that produced it.
+      # A started container is not a working one. With the in-memory bus the service runs its own
+      # vendor simulation, so a real round trip proves validation, correlation and completion on
+      # the deployed binary. Against a real broker there is nothing to answer yet, so the check
+      # is limited to readiness until a vendor queue exists.
+      - name: Round trip
+        run: |
+          set -euo pipefail
+          PROVIDER="${{ vars.BUS_PROVIDER || 'InMemory' }}"
+          if [ "$PROVIDER" != "InMemory" ]; then
+            echo "bus is $PROVIDER - skipping round trip, readiness is the check"
+            exit 0
+          fi
+          UETR=$(cat /proc/sys/kernel/random/uuid)
+          CODE=$(curl -s -o /tmp/rt.json -w '%{http_code}' --max-time 15 \
+            -X POST "http://localhost:${PORT}/v1/messages" \
+            -H 'Content-Type: application/json' \
+            -d "{\"uetr\":\"$UETR\",\"payload\":\"{3:{121:$UETR}}{4:\\n-}\",\"format\":0,\"timeoutMs\":10000}")
+          [ "$CODE" = "200" ] || { echo "::error::round trip returned $CODE"; cat /tmp/rt.json; exit 1; }
+          grep -q "$UETR" /tmp/rt.json || { echo "::error::response did not carry the UETR"; exit 1; }
+          echo "round trip ok, uetr echoed back"
+
       - name: Record deployment
         if: always()
         run: |
           set +e
-          READY=$(kubectl get deployment "$APP" -n "$NS" -o jsonpath='{.status.readyReplicas}')
+          STATE=$(docker inspect -f '{{.State.Status}}' "$APP" 2>/dev/null)
           {
             echo "### Mediator deployed - $ENV_NAME"
             echo ""
             echo "| field | value |"
             echo "|---|---|"
             echo "| environment | \`$ENV_NAME\` |"
-            echo "| image | \`${{ vars.ACR_NAME }}.azurecr.io/swift-mediator:${{ inputs.image_tag }}\` |"
-            echo "| scaling | \`${{ inputs.scaling }}\` |"
-            echo "| replicas requested | \`${{ inputs.scaling == 'pinned' && inputs.replicas || format('auto, threshold {0}', vars.KEDA_THRESHOLD) }}\` |"
-            echo "| replicas ready | \`${READY:-0}\` |"
+            echo "| image | \`${REF:-unknown}\` |"
+            echo "| container | \`${STATE:-absent}\` |"
+            echo "| bus | \`${{ vars.BUS_PROVIDER || 'InMemory' }}\` |"
+            echo "| port | \`${PORT}\` |"
             echo "| deployed by | \`${{ github.actor }}\` |"
           } >> "$GITHUB_STEP_SUMMARY"
