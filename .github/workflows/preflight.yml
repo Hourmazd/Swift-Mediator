@@ -39,7 +39,7 @@ jobs:
 
   host:
     needs: plan
-    runs-on: [self-hosted, euroclear-lab]
+    runs-on: self-hosted
     environment: ${{ matrix.environment }}
     strategy:
       fail-fast: false
