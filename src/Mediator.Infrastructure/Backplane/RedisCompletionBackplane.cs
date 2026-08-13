@@ -29,7 +29,19 @@ public sealed partial class RedisCompletionBackplane : ICompletionBackplane
     public async Task SubscribeAsync(Func<CompletionMessage, Task> handler, CancellationToken cancellationToken = default)
     {
         _handler = handler;
-        await _subscriber.SubscribeAsync(_channel, OnMessage).ConfigureAwait(false);
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                await _subscriber.SubscribeAsync(_channel, OnMessage).ConfigureAwait(false);
+                return;
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                LogSubscribeFailed(_logger, ex);
+                await Task.Delay(2000, cancellationToken).ConfigureAwait(false);
+            }
+        }
     }
 
     public async ValueTask PublishCompletionAsync(CompletionMessage message, CancellationToken cancellationToken = default)
@@ -84,6 +96,9 @@ public sealed partial class RedisCompletionBackplane : ICompletionBackplane
         var ticks = BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(36, 8));
         return new CompletionMessage(uetr, new ReadOnlyMemory<byte>(bytes, 44, bytes.Length - 44), ticks);
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Backplane subscribe failed, retrying")]
+    private static partial void LogSubscribeFailed(ILogger logger, Exception ex);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Backplane completion handler faulted")]
     private static partial void LogHandlerFault(ILogger logger, Exception ex);
