@@ -9,17 +9,23 @@ public sealed class ReadinessHealthCheck : IHealthCheck
 {
     private readonly IRequestReplyCorrelator _correlator;
     private readonly IOptions<MediatorOptions> _options;
+    private readonly IOptions<BusOptions> _busOptions;
+    private readonly IOptions<BackplaneOptions> _backplaneOptions;
     private readonly IMessageBus _bus;
     private readonly ICompletionBackplane _backplane;
 
     public ReadinessHealthCheck(
         IRequestReplyCorrelator correlator,
         IOptions<MediatorOptions> options,
+        IOptions<BusOptions> busOptions,
+        IOptions<BackplaneOptions> backplaneOptions,
         IMessageBus bus,
         ICompletionBackplane backplane)
     {
         _correlator = correlator;
         _options = options;
+        _busOptions = busOptions;
+        _backplaneOptions = backplaneOptions;
         _bus = bus;
         _backplane = backplane;
     }
@@ -28,10 +34,10 @@ public sealed class ReadinessHealthCheck : IHealthCheck
         HealthCheckContext context,
         CancellationToken cancellationToken = default)
     {
-        if (!_bus.IsReady)
+        if (_busOptions.Value.Provider != BusProvider.InMemory && !_bus.IsReady)
             return Task.FromResult(HealthCheckResult.Unhealthy("Bus not connected."));
 
-        if (!_backplane.IsReady)
+        if (_backplaneOptions.Value.Provider != BackplaneProvider.InProcess && !_backplane.IsReady)
             return Task.FromResult(HealthCheckResult.Unhealthy("Backplane not connected."));
 
         var count = _correlator.PendingCount;

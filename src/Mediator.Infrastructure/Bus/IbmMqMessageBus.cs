@@ -29,6 +29,7 @@ public sealed class IbmMqMessageBus : IMessageBus
     private volatile bool _isConnected;
     private readonly CancellationTokenSource _cts = new();
     private Task? _reconnectProbeTask;
+    private int _disposed;
 
     public string InjectDestination => _injectQueue;
     public string CaptureDestination => _captureQueue;
@@ -62,28 +63,46 @@ public sealed class IbmMqMessageBus : IMessageBus
 
     public Task InitializeAsync(CancellationToken cancellationToken)
     {
-        var factory = XMSFactoryFactory.GetInstance(XMSC.CT_WMQ);
-        var cf = factory.CreateConnectionFactory();
-        cf.SetStringProperty(XMSC.WMQ_HOST_NAME, _host);
-        cf.SetIntProperty(XMSC.WMQ_PORT, _port);
-        cf.SetStringProperty(XMSC.WMQ_CHANNEL, _channel);
-        cf.SetStringProperty(XMSC.WMQ_QUEUE_MANAGER, _queueManager);
-        cf.SetIntProperty(XMSC.WMQ_CONNECTION_MODE, XMSC.WMQ_CM_CLIENT);
-        cf.SetIntProperty(XMSC.WMQ_CLIENT_RECONNECT_OPTIONS, XMSC.WMQ_CLIENT_RECONNECT);
-        cf.SetIntProperty(XMSC.WMQ_CLIENT_RECONNECT_TIMEOUT, 300);
-
-        _connection = cf.CreateConnection(_userId, _password);
-        _connection.ExceptionListener = new ExceptionListener(OnConnectionException);
-        _connection.Start();
-
-        _publishSession = _connection.CreateSession(false, AcknowledgeMode.AutoAcknowledge);
-        var dest = _publishSession.CreateQueue(_injectQueue);
-        _publishProducer = _publishSession.CreateProducer(dest);
-
-        _isConnected = true;
+        TryConnect(isReconnect: false);
         _reconnectProbeTask = ReconnectProbeLoopAsync(_cts.Token);
-
         return Task.CompletedTask;
+    }
+
+    private void TryConnect(bool isReconnect)
+    {
+        try
+        {
+            var factory = XMSFactoryFactory.GetInstance(XMSC.CT_WMQ);
+            var cf = factory.CreateConnectionFactory();
+            cf.SetStringProperty(XMSC.WMQ_HOST_NAME, _host);
+            cf.SetIntProperty(XMSC.WMQ_PORT, _port);
+            cf.SetStringProperty(XMSC.WMQ_CHANNEL, _channel);
+            cf.SetStringProperty(XMSC.WMQ_QUEUE_MANAGER, _queueManager);
+            cf.SetIntProperty(XMSC.WMQ_CONNECTION_MODE, XMSC.WMQ_CM_CLIENT);
+            cf.SetIntProperty(XMSC.WMQ_CLIENT_RECONNECT_OPTIONS, XMSC.WMQ_CLIENT_RECONNECT);
+            cf.SetIntProperty(XMSC.WMQ_CLIENT_RECONNECT_TIMEOUT, 300);
+
+            var conn = cf.CreateConnection(_userId, _password);
+            conn.ExceptionListener = new ExceptionListener(OnConnectionException);
+            conn.Start();
+
+            _publishSession = conn.CreateSession(false, AcknowledgeMode.AutoAcknowledge);
+            var dest = _publishSession.CreateQueue(_injectQueue);
+            _publishProducer = _publishSession.CreateProducer(dest);
+
+            _connection = conn;
+            _isConnected = true;
+
+            if (isReconnect)
+            {
+                _metrics.BusReconnects.Add(1);
+                InfrastructureLog.IbmMqConnectionRecovered(_logger);
+            }
+        }
+        catch
+        {
+            InfrastructureLog.IbmMqConnectionLost(_logger);
+        }
     }
 
     public async ValueTask PublishAsync(BusMessage message, CancellationToken cancellationToken = default)
@@ -164,22 +183,22 @@ public sealed class IbmMqMessageBus : IMessageBus
     {
         while (!ct.IsCancellationRequested)
         {
-            try
-            {
-                await Task.Delay(5_000, ct).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
+            try { await Task.Delay(5_000, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) { return; }
 
             if (_isConnected)
                 continue;
 
+            if (_connection is null)
+            {
+                TryConnect(isReconnect: true);
+                continue;
+            }
+
             ISession? probe = null;
             try
             {
-                probe = _connection!.CreateSession(false, AcknowledgeMode.AutoAcknowledge);
+                probe = _connection.CreateSession(false, AcknowledgeMode.AutoAcknowledge);
                 _isConnected = true;
                 _metrics.BusReconnects.Add(1);
                 InfrastructureLog.IbmMqConnectionRecovered(_logger);
@@ -194,6 +213,8 @@ public sealed class IbmMqMessageBus : IMessageBus
 
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+
         _isConnected = false;
         await _cts.CancelAsync().ConfigureAwait(false);
         _publishLock.Dispose();

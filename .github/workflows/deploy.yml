@@ -21,7 +21,7 @@ on:
       environments:
         description: "Comma-separated targets, e.g. env-a or env-a,env-b"
         type: string
-        default: env-cgi
+        default: env-test
         required: true
       image_tag:
         description: "Image tag from a build run (12-char commit sha)"

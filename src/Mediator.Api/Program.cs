@@ -92,9 +92,15 @@ if (backplaneProvider == BackplaneProvider.Redis)
         ?? "mediator:completions";
     var redisOptions = ConfigurationOptions.Parse(connStr);
     redisOptions.AbortOnConnectFail = false;
+    redisOptions.ConnectTimeout = 2000;
+    redisOptions.ConnectRetry = 10;
+    redisOptions.ReconnectRetryPolicy = new LinearRetry(1000);
     builder.Services.AddSingleton<IConnectionMultiplexer>(_ => ConnectionMultiplexer.Connect(redisOptions));
     builder.Services.AddSingleton<ICompletionBackplane>(sp =>
-        new RedisCompletionBackplane(sp.GetRequiredService<IConnectionMultiplexer>(), channel));
+        new RedisCompletionBackplane(
+            sp.GetRequiredService<IConnectionMultiplexer>(),
+            channel,
+            sp.GetRequiredService<ILogger<RedisCompletionBackplane>>()));
 }
 else
 {

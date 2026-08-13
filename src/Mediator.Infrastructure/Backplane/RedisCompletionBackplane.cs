@@ -1,25 +1,29 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
 using Mediator.Core.Abstractions;
 using Mediator.Core.Domain;
+using Microsoft.Extensions.Logging;
 using StackExchange.Redis;
 
 namespace Mediator.Infrastructure.Backplane;
 
-public sealed class RedisCompletionBackplane : ICompletionBackplane
+public sealed partial class RedisCompletionBackplane : ICompletionBackplane
 {
     private readonly IConnectionMultiplexer _multiplexer;
     private readonly ISubscriber _subscriber;
     private readonly RedisChannel _channel;
+    private readonly ILogger<RedisCompletionBackplane> _logger;
     private volatile Func<CompletionMessage, Task>? _handler;
 
     public bool IsReady => _multiplexer.IsConnected;
 
-    public RedisCompletionBackplane(IConnectionMultiplexer redis, string channel = "mediator:completions")
+    public RedisCompletionBackplane(IConnectionMultiplexer redis, string channel, ILogger<RedisCompletionBackplane> logger)
     {
         _multiplexer = redis;
         _subscriber = redis.GetSubscriber();
         _channel = RedisChannel.Literal(channel);
+        _logger = logger;
     }
 
     public async Task SubscribeAsync(Func<CompletionMessage, Task> handler, CancellationToken cancellationToken = default)
@@ -30,7 +34,20 @@ public sealed class RedisCompletionBackplane : ICompletionBackplane
 
     public async ValueTask PublishCompletionAsync(CompletionMessage message, CancellationToken cancellationToken = default)
     {
-        await _subscriber.PublishAsync(_channel, Serialize(message)).ConfigureAwait(false);
+        int size = 44 + message.Payload.Length;
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(size);
+        try
+        {
+            Encoding.ASCII.GetBytes(message.Uetr, buffer.AsSpan(0, 36));
+            BinaryPrimitives.WriteInt64LittleEndian(buffer.AsSpan(36, 8), message.CapturedUtcTicks);
+            message.Payload.Span.CopyTo(buffer.AsSpan(44));
+            ReadOnlyMemory<byte> data = buffer.AsMemory(0, size);
+            await _subscriber.PublishAsync(_channel, data).ConfigureAwait(false);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
     public async ValueTask DisposeAsync()
@@ -46,17 +63,19 @@ public sealed class RedisCompletionBackplane : ICompletionBackplane
         var msg = Deserialize(bytes);
         var h = _handler;
         if (h is null) return;
-        _ = h(msg);
-    }
-
-    private static byte[] Serialize(CompletionMessage msg)
-    {
-        var payload = msg.Payload.Span;
-        var buffer = new byte[36 + 8 + payload.Length];
-        Encoding.ASCII.GetBytes(msg.Uetr, buffer.AsSpan(0, 36));
-        BinaryPrimitives.WriteInt64LittleEndian(buffer.AsSpan(36, 8), msg.CapturedUtcTicks);
-        payload.CopyTo(buffer.AsSpan(44));
-        return buffer;
+        try
+        {
+            var task = h(msg);
+            if (!task.IsCompletedSuccessfully)
+                task.ContinueWith(
+                    static (t, state) => LogHandlerFault((ILogger)state!, t.Exception!),
+                    _logger,
+                    TaskContinuationOptions.OnlyOnFaulted);
+        }
+        catch (Exception ex)
+        {
+            LogHandlerFault(_logger, ex);
+        }
     }
 
     private static CompletionMessage Deserialize(byte[] bytes)
@@ -65,4 +84,7 @@ public sealed class RedisCompletionBackplane : ICompletionBackplane
         var ticks = BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(36, 8));
         return new CompletionMessage(uetr, new ReadOnlyMemory<byte>(bytes, 44, bytes.Length - 44), ticks);
     }
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Backplane completion handler faulted")]
+    private static partial void LogHandlerFault(ILogger logger, Exception ex);
 }
