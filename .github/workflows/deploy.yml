@@ -111,7 +111,7 @@ jobs:
           ACR_LOGIN_SERVER=${{ vars.ACR_LOGIN_SERVER }}
           IMAGE_TAG=${{ inputs.image_tag }}
           HOST_PORT=${{ vars.HOST_PORT || '8080' }}
-          BUS_PROVIDER=${{ vars.BUS_PROVIDER || 'RabbitMq' }}
+          BUS_PROVIDER=${{ vars.BUS_PROVIDER || 'InMemory'}}
           MQ_CONNECTION_STRING=${{ secrets.MQ_CONNECTION_STRING }}
           INJECT_QUEUE=${{ vars.INJECT_QUEUE || 'mediator.inject' }}
           CAPTURE_QUEUE=${{ vars.CAPTURE_QUEUE || 'mediator.capture' }}
@@ -189,7 +189,7 @@ jobs:
             echo "|---|---|"
             echo "| environment | \`$ENV_NAME\` |"
             echo "| image | \`${{ vars.ACR_LOGIN_SERVER }}/swift-mediator:${{ inputs.image_tag }}\` |"
-            echo "| bus | \`${{ vars.BUS_PROVIDER || 'RabbitMq' }}\` |"
+            echo "| bus | \`${{ vars.BUS_PROVIDER || 'InMemory' }}\` |"
             echo "| port | \`${PORT}\` |"
             echo "| deployed by | \`${{ github.actor }}\` |"
             echo ""
