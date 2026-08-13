@@ -233,13 +233,13 @@ Response headers: `X-Correlation-UETR`, `X-Processing-Time-Ms`
 
 ## Configuration
 
-Configuration is loaded from `appsettings.json` then `appsettings.{ASPNETCORE_ENVIRONMENT}.json`. Secrets are never in files — supply via environment variables using the double-underscore separator (e.g. `Bus__IbmMq__Password=secret`).
+Configuration is loaded from `appsettings.json` then `appsettings.{ASPNETCORE_ENVIRONMENT}.json`. All deployment-time values are supplied via environment variables using the double-underscore separator (e.g. `Bus__IbmMq__Password=secret`). `appsettings.Production.json` contains only log-level overrides — no bus or backplane config is baked into the image.
 
-| Environment | Bus | Backplane | Use for |
-|-------------|-----|-----------|---------|
-| `Development` (default) | InMemory | InProcess | Local dev, no external infra |
-| `Staging` | RabbitMQ | Redis | Pre-prod, Docker Compose |
-| `Production` | IBM MQ | Redis | K8s, real SWIFT vendor |
+| `Bus:Provider` | `Backplane:Provider` | Typical use |
+|---|---|---|
+| `InMemory` | `InProcess` | Local dev, CI, initial deployment smoke test |
+| `RabbitMq` | `Redis` | Test VM with co-located simulator |
+| `IbmMq` | `Redis` | Vendor VM against real SWIFT vendor product |
 
 Key configuration sections (full reference with all options in `appsettings.json`):
 
@@ -249,7 +249,7 @@ Mediator:MaxPendingRequests    # In-flight cap per instance (429 above this)
 Bus:Provider                   # InMemory | RabbitMq | IbmMq
 Bus:ConnectionString           # RabbitMQ AMQP URI
 Bus:InjectQueue / CaptureQueue # Queue names
-Bus:IbmMq:*                    # IBM MQ connection details
+Bus:IbmMq:Host|Port|Channel|QueueManager|UserId|Password
 Backplane:Provider             # InProcess | Redis
 Backplane:ConnectionString     # Redis connection string
 ```
@@ -290,10 +290,11 @@ dotnet run --project src/Mediator.Api
 Start the brokers, then run the mediator and simulator side by side:
 
 ```bash
+# Start RabbitMQ + Redis (local dev infra only)
 docker compose up -d
 
-# Terminal 1 — mediator
-ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/Mediator.Api
+# Terminal 1 — mediator (RabbitMQ bus, Redis backplane)
+Bus__Provider=RabbitMq Backplane__Provider=Redis dotnet run --project src/Mediator.Api
 
 # Terminal 2 — vendor hub simulator (configurable latency, multiple consumers)
 dotnet run --project tools/SwiftMessagingHubSimulator -c Release
@@ -327,10 +328,22 @@ See `PERFORMANCE.md` for NFR targets, tuning applied, and instructions for the f
 
 ## Deployment
 
-| Target | Guide |
-|---|---|
-| Azure Container Apps (Redis, RabbitMQ, Mediator, Simulator) | [`docs/deploy-container-apps.md`](docs/deploy-container-apps.md) |
-| Kubernetes (AKS, kustomize overlays, KEDA autoscaling) | `k8s/` manifests + `.github/workflows/deploy.yml` |
+The mediator runs as Docker Compose on VM hosts. Two compose templates exist under `deploy/`:
 
-The CI pipeline (`.github/workflows/build.yml`) builds and publishes both the mediator
-and simulator images to ACR on every push to `main`.
+| Template | Target | Stack |
+|---|---|---|
+| `deploy/docker-compose.test.yml` | Test VM | 3 mediators + 3 simulators + RabbitMQ + Redis + nginx |
+| `deploy/docker-compose.vendor.yml` | Vendor VMs (swift, intercope, cgi) | 3 mediators + Redis + nginx; connects to vendor IBM MQ |
+
+Both templates put nginx in front of the three mediator instances. Redis provides the cross-instance completion backplane. The vendor compose has no RabbitMQ or simulator — the vendor product running on a separate resource group acts as the message processor.
+
+**CI/CD overview:**
+
+- `build` workflow — triggers on push to `main`; runs tests, builds and pushes `swift-mediator:<sha>` and `swift-simulator:<sha>` to ACR.
+- `deploy` workflow — manual; takes an environment list and image tag; SSHes into the target VM via a self-hosted runner; selects the right compose template automatically based on the environment name.
+- `preflight` workflow — run once before the first deploy to any host; checks tooling, credentials, and port availability without changing anything.
+
+See [`docs/ci-cd.md`](docs/ci-cd.md) for full setup instructions, GitHub Environment configuration, and the vendor deployment progression (InMemory → RabbitMq → IbmMq).
+
+> The Kubernetes manifests under `k8s/` are kept for reference and are correct, but the lab
+> environment currently runs on Docker Compose hosts.
