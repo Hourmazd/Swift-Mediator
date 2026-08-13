@@ -1,0 +1,64 @@
+services:
+  nginx:
+    image: nginx:alpine
+    ports:
+      - "${HOST_PORT:-8080}:8080"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      mediator-1:
+        condition: service_healthy
+      mediator-2:
+        condition: service_healthy
+      mediator-3:
+        condition: service_healthy
+    restart: unless-stopped
+
+  mediator-1: &mediator
+    image: ${ACR_LOGIN_SERVER}/swift-mediator:${IMAGE_TAG}
+    environment:
+      Mediator__DefaultTimeoutMs: "${MEDIATOR_DEFAULT_TIMEOUT_MS:-30000}"
+      Mediator__MaxTimeoutMs: "${MEDIATOR_MAX_TIMEOUT_MS:-60000}"
+      Mediator__MaxPendingRequests: "${MEDIATOR_MAX_PENDING_REQUESTS:-10000}"
+      Mediator__ShutdownDrainTimeoutMs: "${MEDIATOR_SHUTDOWN_DRAIN_TIMEOUT_MS:-30000}"
+      Bus__Provider: "${BUS_PROVIDER:-IbmMq}"
+      Bus__InjectQueue: "${INJECT_QUEUE:-mediator.inject}"
+      Bus__CaptureQueue: "${CAPTURE_QUEUE:-mediator.capture}"
+      Bus__IbmMq__Host: "${IBM_MQ_HOST}"
+      Bus__IbmMq__Port: "${IBM_MQ_PORT:-1414}"
+      Bus__IbmMq__Channel: "${IBM_MQ_CHANNEL:-DEV.APP.SVRCONN}"
+      Bus__IbmMq__QueueManager: "${IBM_MQ_QUEUE_MANAGER:-QM1}"
+      Bus__IbmMq__UserId: "${IBM_MQ_USER_ID:-app}"
+      Bus__IbmMq__Password: "${IBM_MQ_PASSWORD:-}"
+      Bus__IbmMq__CaptureSessionCount: "${IBM_MQ_CAPTURE_SESSION_COUNT:-2}"
+      Backplane__Provider: "${BACKPLANE_PROVIDER:-Redis}"
+      Backplane__ConnectionString: "${REDIS_CONNECTION_STRING:-redis:6379,abortConnect=false}"
+      Backplane__Channel: "${BACKPLANE_CHANNEL:-mediator:completions}"
+      Backplane__PerInstanceChannel: "${BACKPLANE_PER_INSTANCE_CHANNEL:-false}"
+      ASPNETCORE_HTTP_PORTS: "8080"
+      DOTNET_GCServer: "1"
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/health/live >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  mediator-2:
+    <<: *mediator
+
+  mediator-3:
+    <<: *mediator
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5

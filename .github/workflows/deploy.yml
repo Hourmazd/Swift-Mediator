@@ -80,6 +80,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Select compose file
+        run: |
+          if [[ "$ENV_NAME" == "env-test" ]]; then
+            echo "COMPOSE_FILE=docker-compose.test.yml" >> "$GITHUB_ENV"
+            echo "IS_TEST=true" >> "$GITHUB_ENV"
+          else
+            echo "COMPOSE_FILE=docker-compose.vendor.yml" >> "$GITHUB_ENV"
+            echo "IS_TEST=false" >> "$GITHUB_ENV"
+          fi
+
       - name: Configure SSH
         run: |
           mkdir -p ~/.ssh
@@ -97,6 +107,7 @@ jobs:
         run: |
           ssh "$VM_USER@$VM_HOST" "umask 077; cat > $DEPLOY_DIR/.env" << 'ENVEOF'
           COMPOSE_PROJECT_NAME=mediator
+          COMPOSE_FILE=${{ env.COMPOSE_FILE }}
           ACR_LOGIN_SERVER=${{ vars.ACR_LOGIN_SERVER }}
           IMAGE_TAG=${{ inputs.image_tag }}
           HOST_PORT=${{ vars.HOST_PORT || '8080' }}
@@ -154,6 +165,7 @@ jobs:
           exit 1
 
       - name: Round trip
+        if: env.IS_TEST == 'true'
         run: |
           set -euo pipefail
           UETR=$(uuidgen | tr '[:upper:]' '[:lower:]')
