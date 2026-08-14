@@ -19,7 +19,7 @@ services:
     environment:
       Mediator__DefaultTimeoutMs: "${MEDIATOR_DEFAULT_TIMEOUT_MS:-30000}"
       Mediator__MaxTimeoutMs: "${MEDIATOR_MAX_TIMEOUT_MS:-60000}"
-      Mediator__MaxPendingRequests: "${MEDIATOR_MAX_PENDING_REQUESTS:-10000}"
+      Mediator__MaxPendingRequests: "${MEDIATOR_MAX_PENDING_REQUESTS:-50000}"
       Mediator__ShutdownDrainTimeoutMs: "${MEDIATOR_SHUTDOWN_DRAIN_TIMEOUT_MS:-30000}"
       Bus__Provider: "${BUS_PROVIDER:-RabbitMq}"
       Bus__ConnectionString: "${MQ_CONNECTION_STRING:-amqp://guest:guest@rabbitmq:5672}"
@@ -83,9 +83,9 @@ services:
       Simulator__ConnectionString: "${MQ_CONNECTION_STRING:-amqp://guest:guest@rabbitmq:5672}"
       Simulator__InjectQueue: "${INJECT_QUEUE:-mediator.inject}"
       Simulator__CaptureQueue: "${CAPTURE_QUEUE:-mediator.capture}"
-      Simulator__ConsumerCount: "${SIMULATOR_CONSUMER_COUNT:-4}"
-      Simulator__MinLatencyMs: "${SIMULATOR_MIN_LATENCY_MS:-10}"
-      Simulator__MaxLatencyMs: "${SIMULATOR_MAX_LATENCY_MS:-50}"
+      Simulator__ConsumerCount: "${SIMULATOR_CONSUMER_COUNT:-32}"
+      Simulator__MinLatencyMs: "${SIMULATOR_MIN_LATENCY_MS:-0}"
+      Simulator__MaxLatencyMs: "${SIMULATOR_MAX_LATENCY_MS:-0}"
     depends_on:
       rabbitmq:
         condition: service_healthy
