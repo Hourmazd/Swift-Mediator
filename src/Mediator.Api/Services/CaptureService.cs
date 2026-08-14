@@ -11,7 +11,7 @@ namespace Mediator.Api.Services;
 public sealed class CaptureService : BackgroundService
 {
     private readonly ICompletionBackplane _backplane;
-    private readonly IMessageBus _bus;
+    private readonly ICaptureBus _bus;
     private readonly IRequestReplyCorrelator _correlator;
     private readonly IUetrExtractor _uetrExtractor;
     private readonly MediatorMetrics _metrics;
@@ -20,7 +20,7 @@ public sealed class CaptureService : BackgroundService
 
     public CaptureService(
         ICompletionBackplane backplane,
-        IMessageBus bus,
+        ICaptureBus bus,
         IRequestReplyCorrelator correlator,
         IUetrExtractor uetrExtractor,
         MediatorMetrics metrics,

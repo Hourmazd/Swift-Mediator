@@ -11,7 +11,8 @@ public sealed class ReadinessHealthCheck : IHealthCheck
     private readonly IOptions<MediatorOptions> _options;
     private readonly IOptions<BusOptions> _busOptions;
     private readonly IOptions<BackplaneOptions> _backplaneOptions;
-    private readonly IMessageBus _bus;
+    private readonly IInjectBus _injectBus;
+    private readonly ICaptureBus _captureBus;
     private readonly ICompletionBackplane _backplane;
 
     public ReadinessHealthCheck(
@@ -19,14 +20,16 @@ public sealed class ReadinessHealthCheck : IHealthCheck
         IOptions<MediatorOptions> options,
         IOptions<BusOptions> busOptions,
         IOptions<BackplaneOptions> backplaneOptions,
-        IMessageBus bus,
+        IInjectBus injectBus,
+        ICaptureBus captureBus,
         ICompletionBackplane backplane)
     {
         _correlator = correlator;
         _options = options;
         _busOptions = busOptions;
         _backplaneOptions = backplaneOptions;
-        _bus = bus;
+        _injectBus = injectBus;
+        _captureBus = captureBus;
         _backplane = backplane;
     }
 
@@ -34,7 +37,8 @@ public sealed class ReadinessHealthCheck : IHealthCheck
         HealthCheckContext context,
         CancellationToken cancellationToken = default)
     {
-        if (_busOptions.Value.Provider != BusProvider.InMemory && !_bus.IsReady)
+        if (_busOptions.Value.Provider != BusProvider.InMemory
+            && (!_injectBus.IsReady || !_captureBus.IsReady))
             return Task.FromResult(HealthCheckResult.Unhealthy("Bus not connected."));
 
         if (_backplaneOptions.Value.Provider != BackplaneProvider.InProcess && !_backplane.IsReady)

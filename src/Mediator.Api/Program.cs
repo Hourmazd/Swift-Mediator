@@ -54,7 +54,8 @@ if (busProvider == BusProvider.RabbitMq)
             busOpts.ConnectionString, busOpts.InjectQueue, busOpts.CaptureQueue,
             sp.GetRequiredService<MediatorMetrics>(),
             sp.GetRequiredService<ILogger<RabbitMqMessageBus>>()));
-    builder.Services.AddSingleton<IMessageBus>(sp => sp.GetRequiredService<RabbitMqMessageBus>());
+    builder.Services.AddSingleton<IInjectBus>(sp => sp.GetRequiredService<RabbitMqMessageBus>());
+    builder.Services.AddSingleton<ICaptureBus>(sp => sp.GetRequiredService<RabbitMqMessageBus>());
     builder.Services.AddHostedService<RabbitMqBusInitializer>();
 }
 else if (busProvider == BusProvider.IbmMq)
@@ -69,13 +70,15 @@ else if (busProvider == BusProvider.IbmMq)
             ibmOpts.CaptureSessionCount,
             sp.GetRequiredService<MediatorMetrics>(),
             sp.GetRequiredService<ILogger<IbmMqMessageBus>>()));
-    builder.Services.AddSingleton<IMessageBus>(sp => sp.GetRequiredService<IbmMqMessageBus>());
+    builder.Services.AddSingleton<IInjectBus>(sp => sp.GetRequiredService<IbmMqMessageBus>());
+    builder.Services.AddSingleton<ICaptureBus>(sp => sp.GetRequiredService<IbmMqMessageBus>());
     builder.Services.AddHostedService<IbmMqBusInitializer>();
 }
 else
 {
     builder.Services.AddSingleton<InMemoryMessageBus>();
-    builder.Services.AddSingleton<IMessageBus>(sp => sp.GetRequiredService<InMemoryMessageBus>());
+    builder.Services.AddSingleton<IInjectBus>(sp => sp.GetRequiredService<InMemoryMessageBus>());
+    builder.Services.AddSingleton<ICaptureBus>(sp => sp.GetRequiredService<InMemoryMessageBus>());
     builder.Services.AddHostedService<InMemoryBusInitializer>();
 }
 
@@ -162,7 +165,8 @@ app.MapPost("/v1/messages", async (
     MediationRequest request,
     HttpContext httpContext,
     IRequestReplyCorrelator correlator,
-    IMessageBus bus,
+    IInjectBus injectBus,
+    ICaptureBus captureBus,
     ICompletionBackplane backplane,
     ShutdownSignal shutdownSignal,
     MediatorMetrics metrics,
@@ -194,7 +198,7 @@ app.MapPost("/v1/messages", async (
             statusCode: StatusCodes.Status503ServiceUnavailable);
     }
 
-    if (!bus.IsReady || !backplane.IsReady)
+    if (!injectBus.IsReady || !captureBus.IsReady || !backplane.IsReady)
     {
         MediatorLog.RejectedBusUnavailable(logger);
         return Results.Problem(
@@ -224,7 +228,7 @@ app.MapPost("/v1/messages", async (
     try
     {
         var replyTask = correlator.RegisterAsync(uetr, TimeSpan.FromMilliseconds(timeoutMs), ct);
-        await bus.PublishAsync(
+        await injectBus.PublishAsync(
             new BusMessage(Encoding.UTF8.GetBytes(request.Payload), request.Format), ct)
             .ConfigureAwait(false);
         var reply = await replyTask.ConfigureAwait(false);

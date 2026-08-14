@@ -55,7 +55,8 @@ public sealed class MultiInstanceBackplaneTests : IDisposable
         new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
             b.ConfigureServices(services =>
             {
-                services.Replace(ServiceDescriptor.Singleton<IMessageBus>(_sharedBus));
+                services.Replace(ServiceDescriptor.Singleton<IInjectBus>(_sharedBus));
+                services.Replace(ServiceDescriptor.Singleton<ICaptureBus>(_sharedBus));
                 services.Replace(ServiceDescriptor.Singleton<ICompletionBackplane>(_sharedBackplane));
             }));
 

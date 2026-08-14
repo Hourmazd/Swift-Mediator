@@ -15,7 +15,10 @@ internal static class InProcessWebHost
             b.ConfigureServices(services =>
             {
                 if (bus is not null)
-                    services.Replace(ServiceDescriptor.Singleton<IMessageBus>(bus));
+                {
+                    services.Replace(ServiceDescriptor.Singleton<IInjectBus>(bus));
+                    services.Replace(ServiceDescriptor.Singleton<ICaptureBus>(bus));
+                }
                 if (backplane is not null)
                     services.Replace(ServiceDescriptor.Singleton<ICompletionBackplane>(backplane));
             }));
