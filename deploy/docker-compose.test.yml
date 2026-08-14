@@ -12,6 +12,10 @@ services:
         condition: service_healthy
       mediator-3:
         condition: service_healthy
+      mediator-4:
+        condition: service_healthy
+      mediator-5:
+        condition: service_healthy
     restart: unless-stopped
 
   mediator-1: &mediator
@@ -57,6 +61,12 @@ services:
   mediator-3:
     <<: *mediator
 
+  mediator-4:
+    <<: *mediator
+
+  mediator-5:
+    <<: *mediator
+
   redis:
     image: redis:7-alpine
     restart: unless-stopped
@@ -95,4 +105,10 @@ services:
     <<: *simulator
 
   simulator-3:
+    <<: *simulator
+
+  simulator-4:
+    <<: *simulator
+
+  simulator-5:
     <<: *simulator
