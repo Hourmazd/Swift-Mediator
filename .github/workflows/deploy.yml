@@ -112,9 +112,22 @@ jobs:
           IMAGE_TAG=${{ inputs.image_tag }}
           HOST_PORT=${{ vars.HOST_PORT || '8080' }}
           BUS_PROVIDER=${{ vars.BUS_PROVIDER || 'InMemory'}}
+          BUS_INJECT_PROVIDER=${{ vars.BUS_INJECT_PROVIDER || '' }}
+          BUS_CAPTURE_PROVIDER=${{ vars.BUS_CAPTURE_PROVIDER || '' }}
           MQ_CONNECTION_STRING=${{ secrets.MQ_CONNECTION_STRING }}
           INJECT_QUEUE=${{ vars.INJECT_QUEUE || 'mediator.inject' }}
           CAPTURE_QUEUE=${{ vars.CAPTURE_QUEUE || 'mediator.capture' }}
+          KAFKA_BOOTSTRAP_SERVERS=${{ vars.KAFKA_BOOTSTRAP_SERVERS || 'localhost:9092' }}
+          KAFKA_INJECT_TOPIC=${{ vars.KAFKA_INJECT_TOPIC || 'mediator.inject' }}
+          KAFKA_CAPTURE_TOPIC=${{ vars.KAFKA_CAPTURE_TOPIC || 'mediator.capture' }}
+          KAFKA_CONSUMER_GROUP=${{ vars.KAFKA_CONSUMER_GROUP || 'mediator' }}
+          KAFKA_ACKS=${{ vars.KAFKA_ACKS || 'all' }}
+          KAFKA_LINGER_MS=${{ vars.KAFKA_LINGER_MS || '5' }}
+          KAFKA_BATCH_SIZE=${{ vars.KAFKA_BATCH_SIZE || '65536' }}
+          KAFKA_COMPRESSION_TYPE=${{ vars.KAFKA_COMPRESSION_TYPE || 'snappy' }}
+          KAFKA_SESSION_TIMEOUT_MS=${{ vars.KAFKA_SESSION_TIMEOUT_MS || '30000' }}
+          KAFKA_MAX_POLL_INTERVAL_MS=${{ vars.KAFKA_MAX_POLL_INTERVAL_MS || '300000' }}
+          KAFKA_AUTO_COMMIT_INTERVAL_MS=${{ vars.KAFKA_AUTO_COMMIT_INTERVAL_MS || '1000' }}
           BACKPLANE_PROVIDER=${{ vars.BACKPLANE_PROVIDER || 'Redis' }}
           REDIS_CONNECTION_STRING=${{ vars.REDIS_CONNECTION_STRING || 'redis:6379,abortConnect=false,syncTimeout=5000,asyncTimeout=5000' }}
           BACKPLANE_CHANNEL=${{ vars.BACKPLANE_CHANNEL || 'mediator:completions' }}
