@@ -37,9 +37,11 @@ public sealed class ReadinessHealthCheck : IHealthCheck
         HealthCheckContext context,
         CancellationToken cancellationToken = default)
     {
-        if (_busOptions.Value.Provider != BusProvider.InMemory
-            && (!_injectBus.IsReady || !_captureBus.IsReady))
-            return Task.FromResult(HealthCheckResult.Unhealthy("Bus not connected."));
+        var opts = _busOptions.Value;
+        if (opts.EffectiveInjectProvider != BusProvider.InMemory && !_injectBus.IsReady)
+            return Task.FromResult(HealthCheckResult.Unhealthy("Inject bus not connected."));
+        if (opts.EffectiveCaptureProvider != BusProvider.InMemory && !_captureBus.IsReady)
+            return Task.FromResult(HealthCheckResult.Unhealthy("Capture bus not connected."));
 
         if (_backplaneOptions.Value.Provider != BackplaneProvider.InProcess && !_backplane.IsReady)
             return Task.FromResult(HealthCheckResult.Unhealthy("Backplane not connected."));

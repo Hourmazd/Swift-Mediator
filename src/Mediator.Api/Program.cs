@@ -43,25 +43,24 @@ builder.Services.AddOptions<BackplaneOptions>()
 builder.Services.AddSingleton<IRequestReplyCorrelator, RequestReplyCorrelator>();
 builder.Services.AddSingleton<MediatorMetrics>();
 
-var busProvider = builder.Configuration.GetValue<BusProvider>(
-    $"{BusOptions.Section}:{nameof(BusOptions.Provider)}");
+var busOpts = builder.Configuration.GetSection(BusOptions.Section).Get<BusOptions>() ?? new BusOptions();
+var ibmOpts = builder.Configuration.GetSection(IbmMqOptions.Section).Get<IbmMqOptions>() ?? new IbmMqOptions();
+var injectProvider = busOpts.EffectiveInjectProvider;
+var captureProvider = busOpts.EffectiveCaptureProvider;
 
-if (busProvider == BusProvider.RabbitMq)
+// Register one singleton concrete per distinct provider that is actually needed.
+// For single-bus (injectProvider == captureProvider), the same instance serves both sides.
+if (injectProvider == BusProvider.RabbitMq || captureProvider == BusProvider.RabbitMq)
 {
-    var busOpts = builder.Configuration.GetSection(BusOptions.Section).Get<BusOptions>() ?? new BusOptions();
     builder.Services.AddSingleton(sp =>
         new RabbitMqMessageBus(
             busOpts.ConnectionString, busOpts.InjectQueue, busOpts.CaptureQueue,
             sp.GetRequiredService<MediatorMetrics>(),
             sp.GetRequiredService<ILogger<RabbitMqMessageBus>>()));
-    builder.Services.AddSingleton<IInjectBus>(sp => sp.GetRequiredService<RabbitMqMessageBus>());
-    builder.Services.AddSingleton<ICaptureBus>(sp => sp.GetRequiredService<RabbitMqMessageBus>());
     builder.Services.AddHostedService<RabbitMqBusInitializer>();
 }
-else if (busProvider == BusProvider.IbmMq)
+if (injectProvider == BusProvider.IbmMq || captureProvider == BusProvider.IbmMq)
 {
-    var busOpts = builder.Configuration.GetSection(BusOptions.Section).Get<BusOptions>() ?? new BusOptions();
-    var ibmOpts = builder.Configuration.GetSection(IbmMqOptions.Section).Get<IbmMqOptions>() ?? new IbmMqOptions();
     builder.Services.AddSingleton(sp =>
         new IbmMqMessageBus(
             ibmOpts.Host, ibmOpts.Port, ibmOpts.Channel, ibmOpts.QueueManager,
@@ -70,17 +69,59 @@ else if (busProvider == BusProvider.IbmMq)
             ibmOpts.CaptureSessionCount,
             sp.GetRequiredService<MediatorMetrics>(),
             sp.GetRequiredService<ILogger<IbmMqMessageBus>>()));
-    builder.Services.AddSingleton<IInjectBus>(sp => sp.GetRequiredService<IbmMqMessageBus>());
-    builder.Services.AddSingleton<ICaptureBus>(sp => sp.GetRequiredService<IbmMqMessageBus>());
     builder.Services.AddHostedService<IbmMqBusInitializer>();
 }
-else
+if (injectProvider == BusProvider.Kafka)
+{
+    builder.Services.AddSingleton(sp =>
+        new KafkaInjectBus(
+            busOpts.Kafka.BootstrapServers,
+            busOpts.Kafka.InjectTopic,
+            busOpts.Kafka.Acks,
+            busOpts.Kafka.LingerMs,
+            busOpts.Kafka.BatchSize,
+            busOpts.Kafka.CompressionType,
+            sp.GetRequiredService<MediatorMetrics>(),
+            sp.GetRequiredService<ILogger<KafkaInjectBus>>()));
+}
+if (captureProvider == BusProvider.Kafka)
+{
+    var maxPending = builder.Configuration.GetValue<int>(
+        $"{MediatorOptions.Section}:{nameof(MediatorOptions.MaxPendingRequests)}",
+        defaultValue: 10_000);
+    builder.Services.AddSingleton(sp =>
+        new KafkaCaptureBus(
+            busOpts.Kafka.BootstrapServers,
+            busOpts.Kafka.CaptureTopic,
+            busOpts.Kafka.ConsumerGroup,
+            busOpts.Kafka.SessionTimeoutMs,
+            busOpts.Kafka.MaxPollIntervalMs,
+            busOpts.Kafka.AutoCommitIntervalMs,
+            channelCapacity: maxPending,
+            sp.GetRequiredService<MediatorMetrics>(),
+            sp.GetRequiredService<ILogger<KafkaCaptureBus>>()));
+}
+if (injectProvider == BusProvider.InMemory || captureProvider == BusProvider.InMemory)
 {
     builder.Services.AddSingleton<InMemoryMessageBus>();
-    builder.Services.AddSingleton<IInjectBus>(sp => sp.GetRequiredService<InMemoryMessageBus>());
-    builder.Services.AddSingleton<ICaptureBus>(sp => sp.GetRequiredService<InMemoryMessageBus>());
     builder.Services.AddHostedService<InMemoryBusInitializer>();
 }
+
+// Wire IInjectBus and ICaptureBus to the resolved concrete singletons.
+builder.Services.AddSingleton<IInjectBus>(sp => injectProvider switch
+{
+    BusProvider.RabbitMq => (IInjectBus)sp.GetRequiredService<RabbitMqMessageBus>(),
+    BusProvider.IbmMq    => sp.GetRequiredService<IbmMqMessageBus>(),
+    BusProvider.Kafka    => sp.GetRequiredService<KafkaInjectBus>(),
+    _                    => sp.GetRequiredService<InMemoryMessageBus>(),
+});
+builder.Services.AddSingleton<ICaptureBus>(sp => captureProvider switch
+{
+    BusProvider.RabbitMq => (ICaptureBus)sp.GetRequiredService<RabbitMqMessageBus>(),
+    BusProvider.IbmMq    => sp.GetRequiredService<IbmMqMessageBus>(),
+    BusProvider.Kafka    => sp.GetRequiredService<KafkaCaptureBus>(),
+    _                    => sp.GetRequiredService<InMemoryMessageBus>(),
+});
 
 var backplaneProvider = builder.Configuration.GetValue<BackplaneProvider>(
     $"{BackplaneOptions.Section}:{nameof(BackplaneOptions.Provider)}");
