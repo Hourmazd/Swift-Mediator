@@ -17,6 +17,9 @@ public sealed class MediatorMetrics : IDisposable
     public Counter<long> BackplaneCompletionsReceived { get; }
     public Counter<long> BackplaneCompletionsLocal { get; }
     public Counter<long> CapturesDropped { get; }
+    public Counter<long> RequestsRejected { get; }
+    public Counter<long> BackplaneRelayFailed { get; }
+    public Counter<long> CaptureExtractionFailed { get; }
 
     public MediatorMetrics(IRequestReplyCorrelator correlator)
     {
@@ -31,6 +34,9 @@ public sealed class MediatorMetrics : IDisposable
         BackplaneCompletionsReceived = _meter.CreateCounter<long>("mediator.backplane.completions.received");
         BackplaneCompletionsLocal = _meter.CreateCounter<long>("mediator.backplane.completions.local");
         CapturesDropped = _meter.CreateCounter<long>("mediator.captures.dropped");
+        RequestsRejected        = _meter.CreateCounter<long>("mediator.requests.rejected");
+        BackplaneRelayFailed    = _meter.CreateCounter<long>("mediator.backplane.relay.failed");
+        CaptureExtractionFailed = _meter.CreateCounter<long>("mediator.captures.extraction_failed");
         _meter.CreateObservableGauge("mediator.requests.inflight", () => correlator.PendingCount);
     }
 

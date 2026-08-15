@@ -17,6 +17,7 @@ using Mediator.Infrastructure.Bus;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
 using OpenTelemetry.Metrics;
+using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using Scalar.AspNetCore;
 using Serilog;
@@ -25,12 +26,15 @@ using StackExchange.Redis;
 var minThreads = Math.Max(32, Environment.ProcessorCount * 8);
 ThreadPool.SetMinThreads(minThreads, minThreads);
 
+var environmentName = Environment.GetEnvironmentVariable("ENVIRONMENT_NAME") ?? "unknown";
+
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Host.UseSerilog((ctx, lc) => lc
     .ReadFrom.Configuration(ctx.Configuration)
     .Enrich.FromLogContext()
-    .Enrich.WithProperty("InstanceId", InstanceId.Value));
+    .Enrich.WithProperty("InstanceId", InstanceId.Value)
+    .Enrich.WithProperty("Environment", environmentName));
 
 builder.Services.AddOptions<MediatorOptions>()
     .BindConfiguration(MediatorOptions.Section)
@@ -160,6 +164,12 @@ builder.Services.AddHealthChecks()
     .AddCheck<ReadinessHealthCheck>("readiness");
 
 builder.Services.AddOpenTelemetry()
+    .ConfigureResource(r => r
+        .AddService(serviceName: "mediator")
+        .AddAttributes([
+            new KeyValuePair<string, object>("environment", environmentName),
+            new KeyValuePair<string, object>("instance.id", InstanceId.Value),
+        ]))
     .WithTracing(tracing => tracing
         .AddAspNetCoreInstrumentation()
         .AddSource("Mediator"))
@@ -217,14 +227,18 @@ app.MapPost("/v1/messages", async (
 {
     if (!UetrValidator.TryNormalize(request.Uetr, out var uetr))
     {
+        metrics.RequestsRejected.Add(1, new KeyValuePair<string, object?>("reason", "invalid_uetr"));
         MediatorLog.InvalidUetr(logger, request.Uetr);
         return Results.Problem(
             detail: "UETR must be a well-formed UUID v4.",
             statusCode: StatusCodes.Status400BadRequest);
     }
 
+    using var _ = logger.BeginScope(new { Uetr = uetr });
+
     if (string.IsNullOrWhiteSpace(request.Payload))
     {
+        metrics.RequestsRejected.Add(1, new KeyValuePair<string, object?>("reason", "empty_payload"));
         MediatorLog.EmptyPayload(logger, uetr);
         return Results.Problem(
             detail: "Payload is required.",
@@ -233,6 +247,7 @@ app.MapPost("/v1/messages", async (
 
     if (shutdownSignal.IsShuttingDown)
     {
+        metrics.RequestsRejected.Add(1, new KeyValuePair<string, object?>("reason", "shutting_down"));
         MediatorLog.RejectedShuttingDown(logger);
         return Results.Problem(
             detail: "Server shutting down.",
@@ -241,6 +256,7 @@ app.MapPost("/v1/messages", async (
 
     if (!injectBus.IsReady || !captureBus.IsReady || !backplane.IsReady)
     {
+        metrics.RequestsRejected.Add(1, new KeyValuePair<string, object?>("reason", "bus_unavailable"));
         MediatorLog.RejectedBusUnavailable(logger);
         return Results.Problem(
             detail: "Bus or backplane unavailable.",
@@ -251,6 +267,7 @@ app.MapPost("/v1/messages", async (
 
     if (correlator.PendingCount >= options.MaxPendingRequests)
     {
+        metrics.RequestsRejected.Add(1, new KeyValuePair<string, object?>("reason", "saturated"));
         MediatorLog.RejectedSaturated(logger, correlator.PendingCount);
         return Results.Problem(
             detail: "Server saturated; retry later.",
@@ -276,7 +293,8 @@ app.MapPost("/v1/messages", async (
         sw.Stop();
 
         metrics.RequestsSucceeded.Add(1);
-        metrics.RequestLatencyMs.Record(sw.Elapsed.TotalMilliseconds);
+        metrics.RequestLatencyMs.Record(sw.Elapsed.TotalMilliseconds,
+            new KeyValuePair<string, object?>("outcome", "success"));
         Activity.Current?.SetTag("outcome", "success");
 
         httpContext.Response.Headers["X-Correlation-UETR"] = reply.Uetr;
@@ -297,7 +315,8 @@ app.MapPost("/v1/messages", async (
     {
         sw.Stop();
         metrics.RequestsTimedOut.Add(1);
-        metrics.RequestLatencyMs.Record(sw.Elapsed.TotalMilliseconds);
+        metrics.RequestLatencyMs.Record(sw.Elapsed.TotalMilliseconds,
+            new KeyValuePair<string, object?>("outcome", "timeout"));
         MediatorLog.RequestTimeout(logger, uetr);
         Activity.Current?.SetStatus(ActivityStatusCode.Error, "timeout");
         Activity.Current?.SetTag("outcome", "timeout");
@@ -308,6 +327,7 @@ app.MapPost("/v1/messages", async (
     catch (InvalidOperationException)
     {
         sw.Stop();
+        metrics.RequestsRejected.Add(1, new KeyValuePair<string, object?>("reason", "duplicate_uetr"));
         MediatorLog.DuplicateUetr(logger, uetr);
         Activity.Current?.SetTag("outcome", "duplicate");
         return Results.Problem(
@@ -318,6 +338,8 @@ app.MapPost("/v1/messages", async (
     {
         sw.Stop();
         metrics.RequestsFailed.Add(1);
+        metrics.RequestLatencyMs.Record(sw.Elapsed.TotalMilliseconds,
+            new KeyValuePair<string, object?>("outcome", "error"));
         MediatorLog.RequestError(logger, ex, uetr);
         Activity.Current?.SetStatus(ActivityStatusCode.Error);
         Activity.Current?.SetTag("outcome", "error");

@@ -75,6 +75,7 @@ public sealed class CaptureService : BackgroundService
             }
             catch (Exception ex)
             {
+                _metrics.BackplaneRelayFailed.Add(1);
                 MediatorLog.BackplanePublishFailed(_logger, ex);
             }
         }
@@ -92,6 +93,7 @@ public sealed class CaptureService : BackgroundService
     {
         if (!_uetrExtractor.TryExtract(msg.Body.Span, msg.Format, out var uetr))
         {
+            _metrics.CaptureExtractionFailed.Add(1);
             MediatorLog.CaptureExtractionFailed(_logger);
             return Task.CompletedTask;
         }

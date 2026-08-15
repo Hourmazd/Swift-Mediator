@@ -10,12 +10,17 @@ namespace SwiftMessagingHubSimulator;
 public sealed class SimulatorWorker : BackgroundService
 {
     private readonly SimulatorOptions _options;
+    private readonly SimulatorMetrics _metrics;
     private readonly ILogger<SimulatorWorker> _logger;
     private readonly MtUetrExtractor _extractor = new();
 
-    public SimulatorWorker(IOptions<SimulatorOptions> options, ILogger<SimulatorWorker> logger)
+    public SimulatorWorker(
+        IOptions<SimulatorOptions> options,
+        SimulatorMetrics metrics,
+        ILogger<SimulatorWorker> logger)
     {
         _options = options.Value;
+        _metrics = metrics;
         _logger = logger;
     }
 
@@ -44,6 +49,7 @@ public sealed class SimulatorWorker : BackgroundService
 
             connection.RecoverySucceededAsync += (_, _) =>
             {
+                _metrics.BusReconnects.Add(1);
                 SimulatorLog.ConnectionRecovered(_logger);
                 return Task.CompletedTask;
             };
@@ -110,6 +116,7 @@ public sealed class SimulatorWorker : BackgroundService
                 {
                     if (!_extractor.TryExtract(body, MessageFormat.Mt, out var uetr))
                     {
+                        _metrics.MessagesFailed.Add(1);
                         SimulatorLog.ExtractionFailed(_logger);
                         await consumeChannel
                             .BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: false, CancellationToken.None)
@@ -117,6 +124,7 @@ public sealed class SimulatorWorker : BackgroundService
                         return;
                     }
 
+                    _metrics.MessagesReceived.Add(1);
                     SimulatorLog.Received(_logger, uetr);
 
                     var delayMs = Random.Shared.Next(_options.MinLatencyMs, _options.MaxLatencyMs + 1);
@@ -134,11 +142,14 @@ public sealed class SimulatorWorker : BackgroundService
                         .BasicAckAsync(ea.DeliveryTag, multiple: false, CancellationToken.None)
                         .ConfigureAwait(false);
 
+                    _metrics.MessagesForwarded.Add(1);
+                    _metrics.ProcessingLatencyMs.Record(delayMs);
                     SimulatorLog.Forwarded(_logger, uetr, delayMs);
                 }
                 catch (OperationCanceledException) { }
                 catch (Exception ex)
                 {
+                    _metrics.MessagesFailed.Add(1);
                     SimulatorLog.ProcessingError(_logger, ex);
                     try
                     {

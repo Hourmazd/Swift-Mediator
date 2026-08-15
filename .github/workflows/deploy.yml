@@ -11,7 +11,9 @@
 #   secret    ACR_USERNAME, ACR_PASSWORD, VM_SSH_KEY
 #   optional  BUS_PROVIDER, INJECT_QUEUE, CAPTURE_QUEUE, BACKPLANE_PROVIDER,
 #             MEDIATOR_*, SIMULATOR_*, BACKPLANE_*, IBM_MQ_* (all have defaults)
+#             INFLUXDB_ORG, INFLUXDB_BUCKET (org-level vars, have defaults)
 #   secret    MQ_CONNECTION_STRING, IBM_MQ_PASSWORD (only for non-default bus)
+#   org-secret INFLUXDB_URL, INFLUXDB_TOKEN (shared across all environments)
 
 name: deploy
 
@@ -146,6 +148,11 @@ jobs:
           IBM_MQ_USER_ID=${{ vars.IBM_MQ_USER_ID || 'app' }}
           IBM_MQ_PASSWORD=${{ secrets.IBM_MQ_PASSWORD }}
           IBM_MQ_CAPTURE_SESSION_COUNT=${{ vars.IBM_MQ_CAPTURE_SESSION_COUNT || '2' }}
+          ENVIRONMENT_NAME=${{ matrix.environment }}
+          INFLUXDB_URL=${{ secrets.INFLUXDB_URL }}
+          INFLUXDB_TOKEN=${{ secrets.INFLUXDB_TOKEN }}
+          INFLUXDB_ORG=${{ vars.INFLUXDB_ORG || 'swift-mediator' }}
+          INFLUXDB_BUCKET=${{ vars.INFLUXDB_BUCKET || 'mediator' }}
           ENVEOF
 
       - name: Registry login

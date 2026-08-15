@@ -347,3 +347,100 @@ See [`docs/ci-cd.md`](docs/ci-cd.md) for full setup instructions, GitHub Environ
 
 > The Kubernetes manifests under `k8s/` are kept for reference and are correct, but the lab
 > environment currently runs on Docker Compose hosts.
+
+---
+
+## Observability
+
+All environments ship metrics and structured logs to a single central **InfluxDB + Grafana** instance that lives outside any environment. Each environment runs a **Telegraf sidecar** that pulls metrics from local services and pushes everything — tagged with the environment name — to the central store.
+
+### Architecture
+
+```
+env-test VM                  env-swift VM               Monitoring host
+──────────────────           ──────────────────          ──────────────────
+mediator  ─┐                 mediator  ─┐                InfluxDB  (port 8086)
+simulator ─┤─► :8080/metrics simulator ─┤                Grafana   (port 3000)
+           │   :9091/metrics            │
+     Telegraf ──── push ──────── Telegraf ──── push ────► InfluxDB
+       tags: environment=env-test   tags: environment=env-swift
+```
+
+Every metric and log record carries an `environment` tag so a single Grafana dashboard can show all environments side-by-side or filter to one.
+
+### Metrics catalogue
+
+| Metric | Type | Tags | Description |
+|--------|------|------|-------------|
+| `mediator.requests.started` | counter | — | Requests received |
+| `mediator.requests.succeeded` | counter | — | Successful replies returned |
+| `mediator.requests.timedout` | counter | — | Vendor reply not received within timeout |
+| `mediator.requests.failed` | counter | — | Internal errors |
+| `mediator.requests.rejected` | counter | `reason` | Rejected before processing (see reasons below) |
+| `mediator.requests.latency.ms` | histogram | `outcome` | End-to-end latency (success/timeout/error) |
+| `mediator.requests.inflight` | gauge | — | Currently pending requests per instance |
+| `mediator.backplane.relays` | counter | — | Completion signals published to backplane |
+| `mediator.backplane.relay.failed` | counter | — | Failed backplane publish attempts |
+| `mediator.backplane.completions.received` | counter | — | Completion signals received from backplane |
+| `mediator.backplane.completions.local` | counter | — | Completions resolved on this instance |
+| `mediator.captures.dropped` | counter | — | Messages dropped due to full capture channel |
+| `mediator.captures.extraction_failed` | counter | — | Messages discarded due to missing UETR |
+| `mediator.bus.reconnects` | counter | — | Bus connection recovery events |
+| `simulator.messages.received` | counter | — | MT messages consumed from inject queue |
+| `simulator.messages.forwarded` | counter | — | MX replies published to capture queue |
+| `simulator.messages.failed` | counter | — | Extraction or processing failures |
+| `simulator.processing.latency.ms` | histogram | — | Simulated per-message processing delay |
+| `simulator.bus.reconnects` | counter | — | Simulator bus recovery events |
+
+**Rejection reasons** (`mediator.requests.rejected` tag `reason`): `invalid_uetr`, `empty_payload`, `duplicate_uetr`, `shutting_down`, `bus_unavailable`, `saturated`.
+
+### Logs
+
+Serilog writes structured JSON to stdout. Every log line carries `InstanceId` and `Environment` properties. All log lines within a request additionally carry `Uetr` (via log scope). Telegraf ships container logs to InfluxDB via `inputs.docker_log`; the Grafana Logs panel can filter by `environment`, `container_name`, or any structured field.
+
+Hot-path simulator events (`Received`, `Forwarded`) are at `Debug` level and suppressed by the default `Information` minimum — the counters carry that signal.
+
+### Setting up the monitoring host
+
+1. Copy `deploy/docker-compose.monitoring.yml` and `deploy/.env.monitoring` to a dedicated host.
+2. Edit `.env.monitoring` — set `INFLUXDB_ADMIN_PASSWORD`, `INFLUXDB_TOKEN` (generate with `openssl rand -hex 32`), and `GRAFANA_ADMIN_PASSWORD`.
+3. Start the stack:
+   ```bash
+   docker compose -f docker-compose.monitoring.yml --env-file .env.monitoring up -d
+   ```
+4. Grafana is available at `http://<host>:3000` (default credentials from `.env.monitoring`). The InfluxDB datasource and Swift Mediator dashboard are provisioned automatically.
+
+### Connecting each environment
+
+Add the following GitHub **org-level secrets** (shared across all environments):
+
+| Secret | Value |
+|--------|-------|
+| `INFLUXDB_URL` | `http://<monitoring-host>:8086` |
+| `INFLUXDB_TOKEN` | Token from `.env.monitoring` |
+
+Add the following GitHub **org-level variables** (or per-environment if you use separate buckets):
+
+| Variable | Default |
+|----------|---------|
+| `INFLUXDB_ORG` | `swift-mediator` |
+| `INFLUXDB_BUCKET` | `mediator` |
+
+The deploy workflow writes these into each environment's `.env` file. Telegraf picks them up on the next `docker compose up`.
+
+### Docker socket permissions
+
+The Telegraf container mounts `/var/run/docker.sock` to read container logs. On some hosts the docker socket is owned by a group other than `docker` (GID 999). If Telegraf cannot connect, add `group_add: ["<docker-gid>"]` to the telegraf service in the compose file, replacing `<docker-gid>` with the output of `stat -c '%g' /var/run/docker.sock` on the target host.
+
+### Grafana dashboard
+
+The provisioned **Swift Mediator** dashboard includes:
+
+- Request rate and in-flight gauge
+- Latency histogram p50/p95/p99 by outcome (success/timeout/error)
+- Rejection rate broken down by reason
+- Cross-instance completion ratio (measures active-active effectiveness)
+- Bus reconnects, backplane relay failures, capture drops
+- Simulator message rate and processing latency
+
+All panels have an `environment` template variable — select one or multiple environments to compare them side-by-side.

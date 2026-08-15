@@ -50,6 +50,7 @@ services:
       Backplane__PerInstanceChannel: "${BACKPLANE_PER_INSTANCE_CHANNEL:-false}"
       ASPNETCORE_HTTP_PORTS: "8080"
       DOTNET_GCServer: "1"
+      ENVIRONMENT_NAME: "${ENVIRONMENT_NAME:-unknown}"
     depends_on:
       redis:
         condition: service_healthy
@@ -66,6 +67,21 @@ services:
 
   mediator-3:
     <<: *mediator
+
+  telegraf:
+    image: telegraf:latest
+    volumes:
+      - ./telegraf.conf:/etc/telegraf/telegraf.conf:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    environment:
+      ENVIRONMENT_NAME: "${ENVIRONMENT_NAME:-unknown}"
+      INFLUXDB_URL: "${INFLUXDB_URL}"
+      INFLUXDB_TOKEN: "${INFLUXDB_TOKEN}"
+      INFLUXDB_ORG: "${INFLUXDB_ORG:-swift-mediator}"
+      INFLUXDB_BUCKET: "${INFLUXDB_BUCKET:-mediator}"
+    restart: unless-stopped
+    depends_on:
+      - mediator-1
 
   redis:
     image: redis:7-alpine

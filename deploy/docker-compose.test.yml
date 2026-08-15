@@ -55,6 +55,7 @@ services:
       Backplane__PerInstanceChannel: "${BACKPLANE_PER_INSTANCE_CHANNEL:-false}"
       ASPNETCORE_HTTP_PORTS: "8080"
       DOTNET_GCServer: "1"
+      ENVIRONMENT_NAME: "${ENVIRONMENT_NAME:-env-test}"
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -109,6 +110,7 @@ services:
       Simulator__ConsumerCount: "${SIMULATOR_CONSUMER_COUNT:-32}"
       Simulator__MinLatencyMs: "${SIMULATOR_MIN_LATENCY_MS:-0}"
       Simulator__MaxLatencyMs: "${SIMULATOR_MAX_LATENCY_MS:-0}"
+      ENVIRONMENT_NAME: "${ENVIRONMENT_NAME:-env-test}"
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -125,3 +127,18 @@ services:
 
   simulator-5:
     <<: *simulator
+
+  telegraf:
+    image: telegraf:latest
+    volumes:
+      - ./telegraf.conf:/etc/telegraf/telegraf.conf:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    environment:
+      ENVIRONMENT_NAME: "${ENVIRONMENT_NAME:-env-test}"
+      INFLUXDB_URL: "${INFLUXDB_URL}"
+      INFLUXDB_TOKEN: "${INFLUXDB_TOKEN}"
+      INFLUXDB_ORG: "${INFLUXDB_ORG:-swift-mediator}"
+      INFLUXDB_BUCKET: "${INFLUXDB_BUCKET:-mediator}"
+    restart: unless-stopped
+    depends_on:
+      - mediator-1
