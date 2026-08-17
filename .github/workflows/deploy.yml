@@ -148,6 +148,8 @@ jobs:
           IBM_MQ_USER_ID=${{ vars.IBM_MQ_USER_ID || 'app' }}
           IBM_MQ_PASSWORD=${{ secrets.IBM_MQ_PASSWORD }}
           IBM_MQ_CAPTURE_SESSION_COUNT=${{ vars.IBM_MQ_CAPTURE_SESSION_COUNT || '2' }}
+          LOG_LEVEL=${{ vars.LOG_LEVEL || 'Warning' }}
+          LOG_LEVEL_MEDIATOR=${{ vars.LOG_LEVEL_MEDIATOR || 'Warning' }}
           ENVIRONMENT_NAME=${{ matrix.environment }}
           INFLUXDB_URL=${{ secrets.INFLUXDB_URL }}
           INFLUXDB_TOKEN=${{ secrets.INFLUXDB_TOKEN }}

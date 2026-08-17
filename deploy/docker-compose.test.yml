@@ -53,6 +53,8 @@ services:
       Backplane__ConnectionString: "${REDIS_CONNECTION_STRING:-redis:6379,abortConnect=false}"
       Backplane__Channel: "${BACKPLANE_CHANNEL:-mediator:completions}"
       Backplane__PerInstanceChannel: "${BACKPLANE_PER_INSTANCE_CHANNEL:-false}"
+      Serilog__MinimumLevel__Default: "${LOG_LEVEL:-Warning}"
+      Serilog__MinimumLevel__Override__Mediator: "${LOG_LEVEL_MEDIATOR:-Warning}"
       ASPNETCORE_HTTP_PORTS: "8080"
       DOTNET_GCServer: "1"
       ENVIRONMENT_NAME: "${ENVIRONMENT_NAME:-env-test}"
