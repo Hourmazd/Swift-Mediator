@@ -124,6 +124,12 @@ public sealed class IbmMqMessageBus : IMessageBus
         Func<BusMessage, CancellationToken, Task> handler,
         CancellationToken cancellationToken = default)
     {
+        while (_connection is null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await Task.Delay(1_000, cancellationToken).ConfigureAwait(false);
+        }
+
         var relay = Channel.CreateBounded<ReadOnlyMemory<byte>>(
             new BoundedChannelOptions(10_000)
             {
