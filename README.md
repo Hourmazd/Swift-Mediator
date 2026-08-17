@@ -148,7 +148,7 @@ Swift-Mediator/
 ├── docs/                           # Deployment and operational guides
 ├── k6/                             # k6 load test script
 ├── Directory.Build.props           # Shared: nullable, warnings-as-errors, C# latest, deterministic
-├── global.json                     # SDK pin (10.0.302)
+├── global.json                     # SDK pin (10.0.400)
 └── Mediator.slnx
 ```
 

@@ -46,8 +46,8 @@ Triggers on every push to `main` and on pull requests (PRs skip the image push).
 **Why `Bus__Provider=InMemory` is pinned in CI:**
 `appsettings.Development.json` selects `RabbitMq`, and `WebApplicationFactory` runs the host in the Development environment. Without this override the integration tests would try to connect to a real broker and two tests would time out at 504 after 30 seconds each.
 
-**Why the SDK image is pinned (`sdk:10.0.302`):**
-The floating `sdk:10.0` tag moved to the 10.0.400 band. `global.json` pins 10.0.302 with `rollForward: latestPatch`, which only rolls within 10.0.3xx. The floating tag stopped satisfying it and `dotnet restore` began failing with exit 155 inside the container. Pinning the builder image fixes it and makes the artifact reproducible.
+**Why the SDK image is pinned (`sdk:10.0.400`):**
+`global.json` pins `10.0.400` with `rollForward: latestPatch`. The builder image is pinned to the same band so the container SDK satisfies the pin and the artifact is reproducible.
 
 **Why no `:latest` tag:**
 Every deploy names an exact commit SHA tag. Any number in a performance report must be traceable to the exact build that produced it.
