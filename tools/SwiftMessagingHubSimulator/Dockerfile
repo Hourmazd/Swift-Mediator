@@ -11,7 +11,7 @@ COPY tools/ tools/
 RUN dotnet publish tools/SwiftMessagingHubSimulator/SwiftMessagingHubSimulator.csproj \
     -c Release -o /app/publish --no-restore
 
-FROM mcr.microsoft.com/dotnet/runtime:10.0 AS final
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
 WORKDIR /app
 ENV DOTNET_GCServer=1
 COPY --from=build --chown=app:app /app/publish .
