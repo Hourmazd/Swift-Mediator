@@ -99,9 +99,9 @@ public sealed class IbmMqMessageBus : IMessageBus
                 InfrastructureLog.IbmMqConnectionRecovered(_logger);
             }
         }
-        catch
+        catch (Exception ex)
         {
-            InfrastructureLog.IbmMqConnectionLost(_logger);
+            InfrastructureLog.IbmMqConnectionFailed(_logger, ex);
         }
     }
 
