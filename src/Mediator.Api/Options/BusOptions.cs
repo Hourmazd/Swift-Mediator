@@ -21,6 +21,9 @@ public sealed class BusOptions
 
     public string CaptureQueue { get; set; } = "mediator.capture";
 
+    public string[] ParsedCaptureQueues =>
+        CaptureQueue.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
     public KafkaOptions Kafka { get; set; } = new();
 
     // Resolved effective providers (not bound from config).

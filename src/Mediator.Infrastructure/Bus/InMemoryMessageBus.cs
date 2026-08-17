@@ -16,7 +16,7 @@ public sealed class InMemoryMessageBus : IMessageBus
 
     public string InjectDestination => "memory://inject";
 
-    public string CaptureDestination => "memory://capture";
+    public IReadOnlyList<string> CaptureDestinations => ["memory://capture"];
 
     public bool IsReady => true;
 

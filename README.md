@@ -248,7 +248,8 @@ Mediator:DefaultTimeoutMs      # Default reply timeout (ms)
 Mediator:MaxPendingRequests    # In-flight cap per instance (429 above this)
 Bus:Provider                   # InMemory | RabbitMq | IbmMq
 Bus:ConnectionString           # RabbitMQ AMQP URI
-Bus:InjectQueue / CaptureQueue # Queue names
+Bus:InjectQueue                # Inject queue name
+Bus:CaptureQueue               # Capture queue name(s) — comma-separated for multiple
 Bus:IbmMq:Host|Port|Channel|QueueManager|UserId|Password
 Backplane:Provider             # InProcess | Redis
 Backplane:ConnectionString     # Redis connection string

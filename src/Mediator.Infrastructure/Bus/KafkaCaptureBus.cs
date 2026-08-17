@@ -11,7 +11,7 @@ namespace Mediator.Infrastructure.Bus;
 public sealed partial class KafkaCaptureBus : ICaptureBus
 {
     private readonly string _bootstrapServers;
-    private readonly string _topic;
+    private readonly IReadOnlyList<string> _topics;
     private readonly string _consumerGroup;
     private readonly int _sessionTimeoutMs;
     private readonly int _maxPollIntervalMs;
@@ -22,12 +22,12 @@ public sealed partial class KafkaCaptureBus : ICaptureBus
     private volatile bool _isReady;
     private int _disposed;
 
-    public string CaptureDestination => _topic;
+    public IReadOnlyList<string> CaptureDestinations => _topics;
     public bool IsReady => _isReady;
 
     public KafkaCaptureBus(
         string bootstrapServers,
-        string topic,
+        IReadOnlyList<string> topics,
         string consumerGroup,
         int sessionTimeoutMs,
         int maxPollIntervalMs,
@@ -37,7 +37,7 @@ public sealed partial class KafkaCaptureBus : ICaptureBus
         ILogger<KafkaCaptureBus> logger)
     {
         _bootstrapServers = bootstrapServers;
-        _topic = topic;
+        _topics = topics;
         _consumerGroup = consumerGroup;
         _sessionTimeoutMs = sessionTimeoutMs;
         _maxPollIntervalMs = maxPollIntervalMs;
@@ -82,9 +82,10 @@ public sealed partial class KafkaCaptureBus : ICaptureBus
             .SetErrorHandler((_, e) => LogConsumerError(_logger, e.Reason, e.IsFatal))
             .Build();
 
-        consumer.Subscribe(_topic);
+        consumer.Subscribe(_topics);
         _isReady = true;
-        LogConsumerStarted(_logger, _topic, _consumerGroup);
+        var topicsLabel = string.Join(',', _topics);
+        LogConsumerStarted(_logger, topicsLabel, _consumerGroup);
 
         try
         {

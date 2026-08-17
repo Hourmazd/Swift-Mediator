@@ -4,7 +4,7 @@ namespace Mediator.Core.Abstractions;
 
 public interface ICaptureBus : IAsyncDisposable
 {
-    string CaptureDestination { get; }
+    IReadOnlyList<string> CaptureDestinations { get; }
 
     bool IsReady { get; }
 

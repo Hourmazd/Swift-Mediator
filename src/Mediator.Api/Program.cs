@@ -58,7 +58,7 @@ if (injectProvider == BusProvider.RabbitMq || captureProvider == BusProvider.Rab
 {
     builder.Services.AddSingleton(sp =>
         new RabbitMqMessageBus(
-            busOpts.ConnectionString, busOpts.InjectQueue, busOpts.CaptureQueue,
+            busOpts.ConnectionString, busOpts.InjectQueue, busOpts.ParsedCaptureQueues,
             sp.GetRequiredService<MediatorMetrics>(),
             sp.GetRequiredService<ILogger<RabbitMqMessageBus>>()));
     builder.Services.AddHostedService<RabbitMqBusInitializer>();
@@ -69,7 +69,7 @@ if (injectProvider == BusProvider.IbmMq || captureProvider == BusProvider.IbmMq)
         new IbmMqMessageBus(
             ibmOpts.Host, ibmOpts.Port, ibmOpts.Channel, ibmOpts.QueueManager,
             ibmOpts.UserId, ibmOpts.Password,
-            busOpts.InjectQueue, busOpts.CaptureQueue,
+            busOpts.InjectQueue, busOpts.ParsedCaptureQueues,
             ibmOpts.CaptureSessionCount,
             sp.GetRequiredService<MediatorMetrics>(),
             sp.GetRequiredService<ILogger<IbmMqMessageBus>>()));
@@ -96,7 +96,7 @@ if (captureProvider == BusProvider.Kafka)
     builder.Services.AddSingleton(sp =>
         new KafkaCaptureBus(
             busOpts.Kafka.BootstrapServers,
-            busOpts.Kafka.CaptureTopic,
+            busOpts.Kafka.CaptureTopic.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
             busOpts.Kafka.ConsumerGroup,
             busOpts.Kafka.SessionTimeoutMs,
             busOpts.Kafka.MaxPollIntervalMs,

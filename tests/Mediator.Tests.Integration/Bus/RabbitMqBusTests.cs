@@ -32,7 +32,7 @@ public sealed class RabbitMqBusTests : IAsyncLifetime
 
         _metrics = new MediatorMetrics(new RequestReplyCorrelator());
         _bus = new RabbitMqMessageBus(
-            ConnectionString, _injectQueue, _captureQueue,
+            ConnectionString, _injectQueue, [_captureQueue],
             _metrics, NullLogger<RabbitMqMessageBus>.Instance);
         await _bus.InitializeAsync(CancellationToken.None);
     }

@@ -12,7 +12,7 @@ public sealed class RabbitMqMessageBus : IMessageBus
 {
     private readonly string _connectionString;
     private readonly string _injectQueue;
-    private readonly string _captureQueue;
+    private readonly IReadOnlyList<string> _captureQueues;
     private readonly MediatorMetrics _metrics;
     private readonly ILogger<RabbitMqMessageBus> _logger;
     private readonly SemaphoreSlim _publishLock = new(1, 1);
@@ -22,19 +22,19 @@ public sealed class RabbitMqMessageBus : IMessageBus
     private volatile bool _isConnected;
 
     public string InjectDestination => _injectQueue;
-    public string CaptureDestination => _captureQueue;
+    public IReadOnlyList<string> CaptureDestinations => _captureQueues;
     public bool IsReady => _isConnected;
 
     public RabbitMqMessageBus(
         string connectionString,
         string injectQueue,
-        string captureQueue,
+        IReadOnlyList<string> captureQueues,
         MediatorMetrics metrics,
         ILogger<RabbitMqMessageBus> logger)
     {
         _connectionString = connectionString;
         _injectQueue = injectQueue;
-        _captureQueue = captureQueue;
+        _captureQueues = captureQueues;
         _metrics = metrics;
         _logger = logger;
     }
@@ -77,10 +77,13 @@ public sealed class RabbitMqMessageBus : IMessageBus
             arguments: null, noWait: false, passive: false,
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        await _publishChannel.QueueDeclareAsync(
-            _captureQueue, durable: true, exclusive: false, autoDelete: false,
-            arguments: null, noWait: false, passive: false,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+        foreach (var q in _captureQueues)
+        {
+            await _publishChannel.QueueDeclareAsync(
+                q, durable: true, exclusive: false, autoDelete: false,
+                arguments: null, noWait: false, passive: false,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
     }
 
     public async ValueTask PublishAsync(BusMessage message, CancellationToken cancellationToken = default)
@@ -106,35 +109,42 @@ public sealed class RabbitMqMessageBus : IMessageBus
         Func<BusMessage, CancellationToken, Task> handler,
         CancellationToken cancellationToken = default)
     {
-        var channel = await _connection!.CreateChannelAsync(
-            new CreateChannelOptions(
-                publisherConfirmationsEnabled: false,
-                publisherConfirmationTrackingEnabled: false),
-            cancellationToken).ConfigureAwait(false);
+        var channels = new IChannel[_captureQueues.Count];
 
-        await channel.BasicQosAsync(
-            prefetchSize: 0, prefetchCount: 100, global: false,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
-
-        var consumer = new AsyncEventingBasicConsumer(channel);
-        consumer.ReceivedAsync += async (_, ea) =>
+        for (int i = 0; i < _captureQueues.Count; i++)
         {
-            var msg = new BusMessage(ea.Body.ToArray(), MessageFormat.Mx);
-            try
-            {
-                await handler(msg, cancellationToken).ConfigureAwait(false);
-                await channel.BasicAckAsync(ea.DeliveryTag, multiple: false, CancellationToken.None).ConfigureAwait(false);
-            }
-            catch
-            {
-                await channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: true, CancellationToken.None).ConfigureAwait(false);
-            }
-        };
+            var ch = await _connection!.CreateChannelAsync(
+                new CreateChannelOptions(
+                    publisherConfirmationsEnabled: false,
+                    publisherConfirmationTrackingEnabled: false),
+                cancellationToken).ConfigureAwait(false);
 
-        await channel.BasicConsumeAsync(
-            _captureQueue, autoAck: false, consumerTag: string.Empty,
-            noLocal: false, exclusive: false, arguments: null,
-            consumer: consumer, cancellationToken: cancellationToken).ConfigureAwait(false);
+            await ch.BasicQosAsync(
+                prefetchSize: 0, prefetchCount: 100, global: false,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            var consumer = new AsyncEventingBasicConsumer(ch);
+            consumer.ReceivedAsync += async (_, ea) =>
+            {
+                var msg = new BusMessage(ea.Body.ToArray(), MessageFormat.Mx);
+                try
+                {
+                    await handler(msg, cancellationToken).ConfigureAwait(false);
+                    await ch.BasicAckAsync(ea.DeliveryTag, multiple: false, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch
+                {
+                    await ch.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: true, CancellationToken.None).ConfigureAwait(false);
+                }
+            };
+
+            await ch.BasicConsumeAsync(
+                _captureQueues[i], autoAck: false, consumerTag: string.Empty,
+                noLocal: false, exclusive: false, arguments: null,
+                consumer: consumer, cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            channels[i] = ch;
+        }
 
         try
         {
@@ -143,7 +153,8 @@ public sealed class RabbitMqMessageBus : IMessageBus
         catch (OperationCanceledException) { }
         finally
         {
-            await channel.DisposeAsync().ConfigureAwait(false);
+            foreach (var ch in channels)
+                await ch.DisposeAsync().ConfigureAwait(false);
         }
     }
 

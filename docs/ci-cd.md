@@ -168,7 +168,7 @@ All variables have defaults shown in brackets. A variable that is absent or empt
 | Variable | `HOST_PORT` | `8080` | Host port nginx listens on |
 | Variable | `BUS_PROVIDER` | `InMemory` (global default) / `IbmMq` (vendor compose default) | Which bus adapter to activate |
 | Variable | `INJECT_QUEUE` | `mediator.inject` | Queue the mediator publishes to |
-| Variable | `CAPTURE_QUEUE` | `mediator.capture` | Queue the mediator consumes from |
+| Variable | `CAPTURE_QUEUE` | `mediator.capture` | Queue(s) the mediator consumes from. Comma-separated for multiple queues: `queue.a,queue.b` |
 | Variable | `BACKPLANE_PROVIDER` | `Redis` | Which backplane adapter to activate |
 | Variable | `REDIS_CONNECTION_STRING` | `redis:6379` | Redis connection string |
 | Variable | `BACKPLANE_CHANNEL` | `mediator:completions` | Redis pub/sub channel name |

@@ -17,7 +17,7 @@ public sealed class IbmMqMessageBus : IMessageBus
     private readonly string _userId;
     private readonly string _password;
     private readonly string _injectQueue;
-    private readonly string _captureQueue;
+    private readonly IReadOnlyList<string> _captureQueues;
     private readonly int _captureSessionCount;
     private readonly MediatorMetrics _metrics;
     private readonly ILogger<IbmMqMessageBus> _logger;
@@ -32,7 +32,7 @@ public sealed class IbmMqMessageBus : IMessageBus
     private int _disposed;
 
     public string InjectDestination => _injectQueue;
-    public string CaptureDestination => _captureQueue;
+    public IReadOnlyList<string> CaptureDestinations => _captureQueues;
     public bool IsReady => _isConnected;
 
     public IbmMqMessageBus(
@@ -43,7 +43,7 @@ public sealed class IbmMqMessageBus : IMessageBus
         string userId,
         string password,
         string injectQueue,
-        string captureQueue,
+        IReadOnlyList<string> captureQueues,
         int captureSessionCount,
         MediatorMetrics metrics,
         ILogger<IbmMqMessageBus> logger)
@@ -55,7 +55,7 @@ public sealed class IbmMqMessageBus : IMessageBus
         _userId = userId;
         _password = password;
         _injectQueue = injectQueue;
-        _captureQueue = captureQueue;
+        _captureQueues = captureQueues;
         _captureSessionCount = captureSessionCount;
         _metrics = metrics;
         _logger = logger;
@@ -139,23 +139,29 @@ public sealed class IbmMqMessageBus : IMessageBus
                 AllowSynchronousContinuations = false,
             });
 
-        var sessions = new ISession[_captureSessionCount];
-        var consumers = new IMessageConsumer[_captureSessionCount];
+        var totalConsumers = _captureQueues.Count * _captureSessionCount;
+        var sessions = new ISession[totalConsumers];
+        var consumers = new IMessageConsumer[totalConsumers];
+        var writer = relay.Writer;
+        int idx = 0;
 
-        for (int i = 0; i < _captureSessionCount; i++)
+        foreach (var queueName in _captureQueues)
         {
-            sessions[i] = _connection!.CreateSession(false, AcknowledgeMode.AutoAcknowledge);
-            var captureQueue = sessions[i].CreateQueue(_captureQueue);
-            consumers[i] = sessions[i].CreateConsumer(captureQueue);
-            var writer = relay.Writer;
-            consumers[i].MessageListener = new MessageListener(msg =>
+            for (int i = 0; i < _captureSessionCount; i++)
             {
-                if (msg is not IBytesMessage bm)
-                    return;
-                var data = new byte[(int)bm.BodyLength];
-                bm.ReadBytes(data);
-                writer.TryWrite(data);
-            });
+                sessions[idx] = _connection!.CreateSession(false, AcknowledgeMode.AutoAcknowledge);
+                var dest = sessions[idx].CreateQueue(queueName);
+                consumers[idx] = sessions[idx].CreateConsumer(dest);
+                consumers[idx].MessageListener = new MessageListener(msg =>
+                {
+                    if (msg is not IBytesMessage bm)
+                        return;
+                    var data = new byte[(int)bm.BodyLength];
+                    bm.ReadBytes(data);
+                    writer.TryWrite(data);
+                });
+                idx++;
+            }
         }
 
         try
@@ -171,7 +177,7 @@ public sealed class IbmMqMessageBus : IMessageBus
         finally
         {
             relay.Writer.TryComplete();
-            for (int i = 0; i < _captureSessionCount; i++)
+            for (int i = 0; i < totalConsumers; i++)
             {
                 try { consumers[i].Close(); } catch { }
                 try { sessions[i].Close(); } catch { }
