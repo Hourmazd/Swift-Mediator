@@ -70,6 +70,12 @@ services:
   mediator-3:
     <<: *mediator
 
+  mediator-4:
+    <<: *mediator
+
+  mediator-5:
+    <<: *mediator
+
   telegraf:
     image: telegraf:latest
     volumes:
