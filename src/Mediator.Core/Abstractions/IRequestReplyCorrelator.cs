@@ -4,9 +4,9 @@ namespace Mediator.Core.Abstractions;
 
 public interface IRequestReplyCorrelator
 {
-    Task<CapturedReply> RegisterAsync(string uetr, TimeSpan timeout, CancellationToken cancellationToken = default);
+    Task<CapturedReply> RegisterAsync(string key, TimeSpan timeout, CancellationToken cancellationToken = default);
 
-    bool TryComplete(string uetr, CapturedReply reply);
+    bool TryComplete(string key, CapturedReply reply);
 
     int PendingCount { get; }
 }

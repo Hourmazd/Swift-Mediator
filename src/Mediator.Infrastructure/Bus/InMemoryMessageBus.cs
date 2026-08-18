@@ -11,8 +11,8 @@ public sealed class InMemoryMessageBus : IMessageBus
 {
     private readonly Channel<BusMessage> _injectChannel;
     private readonly Channel<BusMessage> _captureChannel;
-    private readonly MtUetrExtractor _mtExtractor = new();
-    private readonly MxUetrExtractor _mxExtractor = new();
+    private readonly MtCorrelationKeyExtractor _mtExtractor = new("121");
+    private readonly MxCorrelationKeyExtractor _mxExtractor = new("UETR");
 
     public string InjectDestination => "memory://inject";
 
@@ -54,22 +54,22 @@ public sealed class InMemoryMessageBus : IMessageBus
         await foreach (var injected in _injectChannel.Reader
             .ReadAllAsync(cancellationToken).ConfigureAwait(false))
         {
-            if (!TryExtractUetr(injected, out var uetr))
+            if (!TryExtractUetr(injected, out var key))
                 continue;
 
-            var reply = BuildMinimalMxReply(uetr);
+            var reply = BuildMinimalMxReply(key);
             await _captureChannel.Writer.WriteAsync(reply, cancellationToken).ConfigureAwait(false);
         }
     }
 
-    private bool TryExtractUetr(BusMessage message, [NotNullWhen(true)] out string? uetr)
+    private bool TryExtractUetr(BusMessage message, [NotNullWhen(true)] out string? key)
     {
         var span = message.Body.Span;
-        return _mtExtractor.TryExtract(span, message.Format, out uetr)
-            || _mxExtractor.TryExtract(span, message.Format, out uetr);
+        return _mtExtractor.TryExtract(span, message.Format, out key)
+            || _mxExtractor.TryExtract(span, message.Format, out key);
     }
 
-    private static BusMessage BuildMinimalMxReply(string uetr)
+    private static BusMessage BuildMinimalMxReply(string key)
     {
         var xml = $"""
             <?xml version="1.0" encoding="UTF-8"?>
@@ -77,7 +77,7 @@ public sealed class InMemoryMessageBus : IMessageBus
               <FIToFICstmrCdtTrf>
                 <CdtTrfTxInf>
                   <PmtId>
-                    <UETR>{uetr}</UETR>
+                    <UETR>{key}</UETR>
                   </PmtId>
                 </CdtTrfTxInf>
               </FIToFICstmrCdtTrf>

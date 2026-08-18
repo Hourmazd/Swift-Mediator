@@ -31,7 +31,7 @@ public sealed class SingleInstanceLoadTest
             var uetr = Guid.NewGuid().ToString("D");
             var body = new MediationRequest
             {
-                Uetr = uetr,
+                CorrelationKey = uetr,
                 Payload = $"{{3:{{121:{uetr}}}}}{{4:\n-}}",
                 Format = MessageFormat.Mt,
             };

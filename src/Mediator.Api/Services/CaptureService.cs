@@ -13,16 +13,16 @@ public sealed class CaptureService : BackgroundService
     private readonly ICompletionBackplane _backplane;
     private readonly ICaptureBus _bus;
     private readonly IRequestReplyCorrelator _correlator;
-    private readonly IUetrExtractor _uetrExtractor;
+    private readonly ICorrelationKeyExtractor _keyExtractor;
     private readonly MediatorMetrics _metrics;
     private readonly ILogger<CaptureService> _logger;
-    private readonly Channel<(string Uetr, ReadOnlyMemory<byte> Payload, long Ticks)> _queue;
+    private readonly Channel<(string Key, ReadOnlyMemory<byte> Payload, long Ticks)> _queue;
 
     public CaptureService(
         ICompletionBackplane backplane,
         ICaptureBus bus,
         IRequestReplyCorrelator correlator,
-        IUetrExtractor uetrExtractor,
+        ICorrelationKeyExtractor keyExtractor,
         MediatorMetrics metrics,
         ILogger<CaptureService> logger,
         IOptions<MediatorOptions> options)
@@ -30,7 +30,7 @@ public sealed class CaptureService : BackgroundService
         _backplane = backplane;
         _bus = bus;
         _correlator = correlator;
-        _uetrExtractor = uetrExtractor;
+        _keyExtractor = keyExtractor;
         _metrics = metrics;
         _logger = logger;
 
@@ -63,15 +63,15 @@ public sealed class CaptureService : BackgroundService
 
     private async Task ProcessQueueAsync()
     {
-        await foreach (var (uetr, payload, ticks) in _queue.Reader
+        await foreach (var (key, payload, ticks) in _queue.Reader
             .ReadAllAsync(CancellationToken.None).ConfigureAwait(false))
         {
             try
             {
                 await _backplane.PublishCompletionAsync(
-                    new CompletionMessage(uetr, payload, ticks), CancellationToken.None).ConfigureAwait(false);
+                    new CompletionMessage(key, payload, ticks), CancellationToken.None).ConfigureAwait(false);
                 _metrics.BackplaneRelays.Add(1);
-                MediatorLog.BackplaneRelay(_logger, uetr);
+                MediatorLog.BackplaneRelay(_logger, key);
             }
             catch (Exception ex)
             {
@@ -84,24 +84,24 @@ public sealed class CaptureService : BackgroundService
     private Task OnCompletion(CompletionMessage msg)
     {
         _metrics.BackplaneCompletionsReceived.Add(1);
-        if (_correlator.TryComplete(msg.Uetr, new CapturedReply(msg.Uetr, msg.Payload, msg.CapturedUtcTicks)))
+        if (_correlator.TryComplete(msg.CorrelationKey, new CapturedReply(msg.CorrelationKey, msg.Payload, msg.CapturedUtcTicks)))
             _metrics.BackplaneCompletionsLocal.Add(1);
         return Task.CompletedTask;
     }
 
     private Task OnCaptured(BusMessage msg, CancellationToken ct)
     {
-        if (!_uetrExtractor.TryExtract(msg.Body.Span, msg.Format, out var uetr))
+        if (!_keyExtractor.TryExtract(msg.Body.Span, msg.Format, out var key))
         {
             _metrics.CaptureExtractionFailed.Add(1);
             MediatorLog.CaptureExtractionFailed(_logger);
             return Task.CompletedTask;
         }
 
-        if (!_queue.Writer.TryWrite((uetr, msg.Body, DateTime.UtcNow.Ticks)))
+        if (!_queue.Writer.TryWrite((key, msg.Body, DateTime.UtcNow.Ticks)))
         {
             _metrics.CapturesDropped.Add(1);
-            MediatorLog.CaptureDrop(_logger, uetr);
+            MediatorLog.CaptureDrop(_logger, key);
         }
 
         return Task.CompletedTask;

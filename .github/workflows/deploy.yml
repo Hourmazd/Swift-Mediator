@@ -190,14 +190,14 @@ jobs:
         if: env.IS_TEST == 'true'
         run: |
           set -euo pipefail
-          UETR=$(uuidgen | tr '[:upper:]' '[:lower:]')
+          CORR_KEY=$(uuidgen | tr '[:upper:]' '[:lower:]')
           CODE=$(curl -s -o /tmp/rt.json -w '%{http_code}' --max-time 15 \
             -X POST "http://${VM_HOST}:${PORT}/v1/messages" \
             -H 'Content-Type: application/json' \
-            -d "{\"uetr\":\"$UETR\",\"payload\":\"{3:{121:$UETR}}{4:\\n-}\",\"format\":0,\"timeoutMs\":10000}")
+            -d "{\"correlationKey\":\"$CORR_KEY\",\"payload\":\"{3:{121:$CORR_KEY}}{4:\\n-}\",\"format\":0,\"timeoutMs\":10000}")
           [ "$CODE" = "200" ] || { echo "::error::round trip returned $CODE"; cat /tmp/rt.json; exit 1; }
-          grep -q "$UETR" /tmp/rt.json || { echo "::error::response did not carry the UETR"; exit 1; }
-          echo "round trip ok, uetr echoed back"
+          grep -q "$CORR_KEY" /tmp/rt.json || { echo "::error::response did not carry the correlation key"; exit 1; }
+          echo "round trip ok, correlation key echoed back"
 
       - name: Record deployment
         if: always()

@@ -24,44 +24,54 @@ public sealed class MessageEndpointTests : IClassFixture<WebApplicationFactory<P
     public void Dispose() => _client.Dispose();
 
     [Fact]
-    public async Task Post_ValidMtPayload_Returns200WithMatchingUetr()
+    public async Task Post_ValidMtPayload_Returns200WithMatchingKey()
     {
-        var uetr = Guid.NewGuid().ToString("D").ToLowerInvariant();
-        var payload = $"{{3:{{121:{uetr}}}}}{{4:\n-}}";
-        var request = new MediationRequest { Uetr = uetr, Payload = payload, Format = MessageFormat.Mt };
+        var key = Guid.NewGuid().ToString("D").ToLowerInvariant();
+        var payload = $"{{3:{{121:{key}}}}}{{4:\n-}}";
+        var request = new MediationRequest { CorrelationKey = key, Payload = payload, Format = MessageFormat.Mt };
 
         var response = await _client.PostAsJsonAsync("/v1/messages", request);
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var result = await response.Content.ReadFromJsonAsync<MediationResponse>();
-        result!.Uetr.Should().Be(uetr);
+        result!.CorrelationKey.Should().Be(key);
         result.Payload.Should().NotBeNullOrEmpty();
     }
 
     [Fact]
-    public async Task Post_ValidMxPayload_Returns200WithMatchingUetr()
+    public async Task Post_ValidMxPayload_Returns200WithMatchingKey()
     {
-        var uetr = Guid.NewGuid().ToString("D").ToLowerInvariant();
+        var key = Guid.NewGuid().ToString("D").ToLowerInvariant();
         var payload = $"""
             <?xml version="1.0"?>
             <Document xmlns="urn:iso:std:iso:20022:tech:xsd:pacs.008.001.08">
-              <FIToFICstmrCdtTrf><CdtTrfTxInf><PmtId><UETR>{uetr}</UETR></PmtId></CdtTrfTxInf></FIToFICstmrCdtTrf>
+              <FIToFICstmrCdtTrf><CdtTrfTxInf><PmtId><UETR>{key}</UETR></PmtId></CdtTrfTxInf></FIToFICstmrCdtTrf>
             </Document>
             """;
-        var request = new MediationRequest { Uetr = uetr, Payload = payload, Format = MessageFormat.Mx };
+        var request = new MediationRequest { CorrelationKey = key, Payload = payload, Format = MessageFormat.Mx };
 
         var response = await _client.PostAsJsonAsync("/v1/messages", request);
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var result = await response.Content.ReadFromJsonAsync<MediationResponse>();
-        result!.Uetr.Should().Be(uetr);
+        result!.CorrelationKey.Should().Be(key);
         result.Payload.Should().NotBeNullOrEmpty();
     }
 
     [Fact]
-    public async Task Post_InvalidUetr_Returns400()
+    public async Task Post_EmptyCorrelationKey_Returns400()
     {
-        var request = new MediationRequest { Uetr = "not-a-uuid", Payload = "some payload" };
+        var request = new MediationRequest { CorrelationKey = "", Payload = "some payload" };
+
+        var response = await _client.PostAsJsonAsync("/v1/messages", request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task Post_WhitespaceCorrelationKey_Returns400()
+    {
+        var request = new MediationRequest { CorrelationKey = "   ", Payload = "some payload" };
 
         var response = await _client.PostAsJsonAsync("/v1/messages", request);
 
@@ -71,8 +81,8 @@ public sealed class MessageEndpointTests : IClassFixture<WebApplicationFactory<P
     [Fact]
     public async Task Post_EmptyPayload_Returns400()
     {
-        var uetr = Guid.NewGuid().ToString("D").ToLowerInvariant();
-        var request = new MediationRequest { Uetr = uetr, Payload = "" };
+        var key = Guid.NewGuid().ToString("D").ToLowerInvariant();
+        var request = new MediationRequest { CorrelationKey = key, Payload = "" };
 
         var response = await _client.PostAsJsonAsync("/v1/messages", request);
 
@@ -92,11 +102,11 @@ public sealed class MessageEndpointTests : IClassFixture<WebApplicationFactory<P
                     services.Remove(descriptor);
             }));
         using var client = factory.CreateClient();
-        var uetr = Guid.NewGuid().ToString("D").ToLowerInvariant();
+        var key = Guid.NewGuid().ToString("D").ToLowerInvariant();
         var request = new MediationRequest
         {
-            Uetr = uetr,
-            Payload = $"{{3:{{121:{uetr}}}}}{{4:\n-}}",
+            CorrelationKey = key,
+            Payload = $"{{3:{{121:{key}}}}}{{4:\n-}}",
             Format = MessageFormat.Mt,
             Timeout = TimeSpan.FromMilliseconds(100),
         };

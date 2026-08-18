@@ -80,7 +80,7 @@ This constraint drives the entire architecture.
 │                  (k6 / JMeter / Gatling / curl)                 │
 └───────────────────────────┬─────────────────────────────────────┘
                             │  POST /v1/messages
-                            │  { uetr, payload, format, timeout }
+                            │  { correlationKey, payload, format, timeout }
                             ▼
 ┌─────────────────────────────────────────────────────────────────┐
 │                          nginx (load balancer)                  │
@@ -91,7 +91,7 @@ This constraint drives the entire architecture.
 │ Mediator 1 │        │ Mediator 2 │        │ Mediator 3 │
 │            │        │            │        │            │
 │ pending    │        │ pending    │        │ pending    │
-│ { uetr→TCS}│        │ { uetr→TCS}│        │ { uetr→TCS}│
+│ { key→TCS} │        │ { key→TCS} │        │ { key→TCS} │
 └─────┬──────┘        └─────┬──────┘        └─────┬──────┘
       │ publish              │ publish              │ publish
       ▼                      ▼                      ▼
@@ -117,7 +117,7 @@ This constraint drives the entire architecture.
       ▼  (any instance may   ▼  capture any reply)  ▼
 ┌────────────┐        ┌────────────┐        ┌────────────┐
 │ Mediator 1 │        │ Mediator 2 │        │ Mediator 3 │
-│ CaptureService: extract UETR → publish completion      │
+│ CaptureService: extract key → publish completion        │
 └─────┬──────┘        └─────┬──────┘        └─────┬──────┘
       │                      │                      │
       └──────────────────────┼──────────────────────┘
@@ -130,12 +130,12 @@ This constraint drives the entire architecture.
          ┌──────────────────┼──────────────────┐
          ▼                  ▼                  ▼
    Mediator 1         Mediator 2         Mediator 3
-   UETR mine?         UETR mine?         UETR mine?
+   key mine?          key mine?          key mine?
    YES→complete       NO→ignore          NO→ignore
          │
          ▼
    HTTP 200 response
-   { uetr, payload, latency }
+   { correlationKey, payload, latency }
 ```
 
 ---
@@ -148,10 +148,10 @@ A single request passes through these steps in sequence:
 The load tool posts to `POST /v1/messages` on the nginx load balancer. nginx routes to one of the mediator instances (round-robin or least-connections).
 
 **Step 2 — Validation**
-The mediator validates the UETR is a well-formed UUID v4 and normalises it to lowercase. Returns `400` if malformed. The caller must embed this same UETR inside the payload.
+The mediator validates that `correlationKey` is non-empty and normalises it to lowercase. Returns `400` if empty or whitespace. The caller must embed this same key inside the payload so the extractor can recover it from the vendor's reply.
 
 **Step 3 — Register pending request**
-The mediator creates a `TaskCompletionSource<CapturedReply>` (always with `RunContinuationsAsynchronously`) and inserts it into a `ConcurrentDictionary<string, PendingRequest>` keyed by the UETR. This is **in-memory only** — never stored in Redis or any external store.
+The mediator creates a `TaskCompletionSource<CapturedReply>` (always with `RunContinuationsAsynchronously`) and inserts it into a `ConcurrentDictionary<string, PendingRequest>` keyed by the correlation key. This is **in-memory only** — never stored in Redis or any external store.
 
 **Step 4 — Inject**
 The mediator publishes the caller-supplied MT or MX payload verbatim onto the inject queue. It does not modify, wrap, or re-encode the payload in any way.
@@ -163,16 +163,16 @@ The mediator awaits the `TaskCompletionSource` with a timeout derived from the r
 The vendor product reads the MT message from the inject queue, transforms it to MX (ISO 20022), and publishes the MX reply to the capture queue. The vendor does not know or care which mediator instance injected the message.
 
 **Step 7 — Capture**
-One of the mediator instances (not necessarily the one that injected) reads the MX reply from the capture queue. The `CaptureService` extracts the UETR from the `<PmtId><UETR>` XML element.
+One of the mediator instances (not necessarily the one that injected) reads the MX reply from the capture queue. The `CaptureService` extracts the correlation key from the payload using the configured extractor (e.g. the `<UETR>` XML element by default, or a custom MT Block 3 field tag).
 
 **Step 8 — Backplane publish**
-The capturing instance publishes a `CompletionMessage { uetr, payload, capturedUtcTicks }` to the Redis Pub/Sub backplane channel. This is a **broadcast** — every mediator instance receives it.
+The capturing instance publishes a `CompletionMessage { correlationKey, payload, capturedUtcTicks }` to the Redis Pub/Sub backplane channel. This is a **broadcast** — every mediator instance receives it.
 
 **Step 9 — Backplane receive**
-Every mediator instance receives the completion signal. Each checks its own in-memory pending dictionary: "is this UETR mine?" The owning instance finds the `TaskCompletionSource`, calls `TrySetResult`, and the awaiting HTTP handler resumes.
+Every mediator instance receives the completion signal. Each checks its own in-memory pending dictionary: "is this key mine?" The owning instance finds the `TaskCompletionSource`, calls `TrySetResult`, and the awaiting HTTP handler resumes.
 
 **Step 10 — HTTP response**
-The mediator returns HTTP 200 with the MX payload, the UETR, and the measured latency. Headers `X-Correlation-UETR` and `X-Processing-Time-Ms` are also set.
+The mediator returns HTTP 200 with the MX payload, the correlation key, and the measured latency. Headers `X-Correlation-Key` and `X-Processing-Time-Ms` are also set.
 
 ---
 
@@ -214,13 +214,13 @@ With multiple mediator instances behind a load balancer, instance A may receive 
 ```
 Instance A receives HTTP request → registers TCS for UETR in its local dict
 
-Instance B captures the reply → extracts UETR → publishes to Redis:
-  { uetr: "e23a...", payload: "<Document>...", capturedUtcTicks: 1234 }
+Instance B captures the reply → extracts key → publishes to Redis:
+  { correlationKey: "e23a...", payload: "<Document>...", capturedUtcTicks: 1234 }
 
 Redis broadcasts to ALL instances:
-  Instance A: UETR "e23a..." is in MY dict → TrySetResult → HTTP 200 fires
-  Instance B: UETR "e23a..." is NOT in my dict → ignore
-  Instance C: UETR "e23a..." is NOT in my dict → ignore
+  Instance A: key "e23a..." is in MY dict → TrySetResult → HTTP 200 fires
+  Instance B: key "e23a..." is NOT in my dict → ignore
+  Instance C: key "e23a..." is NOT in my dict → ignore
 ```
 
 Key properties of this design:
@@ -284,13 +284,11 @@ Swift-Mediator/
 │   │
 │   ├── Mediator.Core/              # Domain model — zero infrastructure dependencies
 │   │   ├── Abstractions/           # IInjectBus, ICaptureBus, IMessageBus, ICompletionBackplane,
-│   │   │                           # IUetrExtractor, IRequestReplyCorrelator
+│   │   │                           # ICorrelationKeyExtractor, IRequestReplyCorrelator
 │   │   ├── Backplane/              # InProcessCompletionBackplane
 │   │   ├── Correlator/             # RequestReplyCorrelator (in-memory ConcurrentDictionary)
 │   │   ├── Domain/                 # BusMessage, PendingRequest, CapturedReply, CompletionMessage
-│   │   ├── Extractors/             # MtUetrExtractor, MxUetrExtractor
-│   │   ├── Observability/          # MediatorMetrics (OpenTelemetry meters)
-│   │   └── Validation/             # UetrValidator (UUID v4 normalisation)
+│   │   └── Extractors/             # MtCorrelationKeyExtractor, MxCorrelationKeyExtractor, CompositeCorrelationKeyExtractor
 │   │
 │   └── Mediator.Infrastructure/    # Infrastructure adapters — depends on Core, no Api
 │       ├── Bus/                    # InMemoryMessageBus, RabbitMqMessageBus,
@@ -301,9 +299,8 @@ Swift-Mediator/
 ├── tests/
 │   ├── Mediator.Tests/             # Unit tests — no external dependencies
 │   │   ├── Correlator/             # RequestReplyCorrelator behaviour
-│   │   ├── Extractors/             # MT and MX UETR extraction, edge cases
-│   │   ├── Backplane/              # InProcessCompletionBackplane
-│   │   └── Validation/             # UETR validator: valid, malformed, missing
+│   │   ├── Extractors/             # MT and MX correlation key extraction, edge cases
+│   │   └── Backplane/              # InProcessCompletionBackplane
 │   │
 │   ├── Mediator.Tests.Integration/ # Integration tests — InMemory bus + InProcess backplane
 │   │   ├── SingleInstance/         # End-to-end round-trip (no external deps)
@@ -388,23 +385,23 @@ bool IsReady { get; }
 
 Implementations: `InProcessCompletionBackplane` (single-instance / CI), `RedisCompletionBackplane` (multi-instance production).
 
-### `IUetrExtractor`
+### `ICorrelationKeyExtractor`
 
-Extracts the UETR from a raw message body.
+Extracts the correlation key from a raw message body.
 
 ```csharp
-bool TryExtract(ReadOnlySpan<byte> body, MessageFormat format, out string? uetr);
+bool TryExtract(ReadOnlySpan<byte> body, MessageFormat format, out string? key);
 ```
 
-Implementations: `MtUetrExtractor` (Block 3 Field 121), `MxUetrExtractor` (namespace-agnostic XML local-name match). Both are registered and called in sequence until one succeeds.
+Implementations: `MtCorrelationKeyExtractor` (configurable Block 3 field tag, default `121`), `MxCorrelationKeyExtractor` (configurable XML local-name match, default `UETR`), `CompositeCorrelationKeyExtractor` (tries each extractor in order). Registered as a composite in DI.
 
 ### `IRequestReplyCorrelator`
 
 Owns the in-memory pending request dictionary.
 
 ```csharp
-Task<CapturedReply> RegisterAsync(string uetr, TimeSpan timeout, CancellationToken ct);
-bool TryComplete(string uetr, CapturedReply reply);
+Task<CapturedReply> RegisterAsync(string key, TimeSpan timeout, CancellationToken ct);
+bool TryComplete(string key, CapturedReply reply);
 int PendingCount { get; }
 ```
 
@@ -469,7 +466,7 @@ Delivers completions within the same process using a local subscriber list. All 
 
 Uses StackExchange.Redis with a single multiplexed `IConnectionMultiplexer` (one TCP connection per instance, shared across all pub/sub and any future key-value operations). Completions are published to a Redis channel (default `mediator:completions`) and broadcast to every subscriber.
 
-Every mediator instance subscribes to the same channel. On each completion received, it does a local dictionary lookup — if the UETR belongs to this instance, it completes the TCS; otherwise it ignores the signal. At 10,000 req/s with 5 instances, each instance evaluates 10,000 signals per second, each being an O(1) dictionary lookup.
+Every mediator instance subscribes to the same channel. On each completion received, it does a local dictionary lookup — if the correlation key belongs to this instance, it completes the TCS; otherwise it ignores the signal. At 10,000 req/s with 5 instances, each instance evaluates 10,000 signals per second, each being an O(1) dictionary lookup.
 
 **Required for multi-instance active-active deployments.**
 
@@ -508,10 +505,6 @@ On vendor VMs (`env-intercope`, `env-swift`, `env-cgi`) the simulator is **not d
 
 **Tuning:** raise `ConsumerCount` if the inject queue grows faster than the simulator drains it (simulator is the bottleneck). Set `MinLatencyMs` / `MaxLatencyMs` to match the SLA range you expect from the real vendor — e.g. `Min=50, Max=300` gives a wide spread exercising mediator timeout handling.
 
-### NullSink (calibration only)
-
-For measuring the mediator's own overhead with zero far-side interference, use `tools/NullSink` instead. NullSink reads from the inject queue and immediately echoes a reply with no latency. The difference between NullSink numbers and real-vendor numbers is the vendor's processing time.
-
 ---
 
 ## 13. API Reference
@@ -524,7 +517,7 @@ Submit a message for async mediation.
 
 ```json
 {
-  "uetr": "e23a4928-879e-4e44-b049-59eb16361a49",
+  "correlationKey": "e23a4928-879e-4e44-b049-59eb16361a49",
   "payload": "{3:{121:e23a4928-879e-4e44-b049-59eb16361a49}}{4:\n:20:REF001\n:32A:260101USD1000,00\n-}",
   "format": 0,
   "timeout": "00:00:10"
@@ -533,7 +526,7 @@ Submit a message for async mediation.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `uetr` | string | Yes | UUID v4. Must be identical to the UETR embedded in `payload`. Validated and normalised to lowercase. |
+| `correlationKey` | string | Yes | The key used to match this request to the vendor's reply. Must be non-empty and identical to the key embedded in `payload`. Normalised to lowercase. |
 | `payload` | string | Yes | Pre-built MT or MX message body. Injected verbatim — mediator does not modify it. |
 | `format` | int | No | `0` = MT (default), `1` = MX |
 | `timeout` | TimeSpan | No | Per-request timeout as `hh:mm:ss` or `hh:mm:ss.fff`. Clamped to `Mediator:MaxTimeoutMs`. Defaults to `Mediator:DefaultTimeoutMs`. |
@@ -542,7 +535,7 @@ Submit a message for async mediation.
 
 ```json
 {
-  "uetr": "e23a4928-879e-4e44-b049-59eb16361a49",
+  "correlationKey": "e23a4928-879e-4e44-b049-59eb16361a49",
   "payload": "<?xml version=\"1.0\"?><Document>...<UETR>e23a4928...</UETR>...</Document>",
   "latency": "00:00:00.0423500"
 }
@@ -552,14 +545,14 @@ Submit a message for async mediation.
 
 | Header | Value |
 |---|---|
-| `X-Correlation-UETR` | The UETR, echoed for tracing |
+| `X-Correlation-Key` | The correlation key, echoed for tracing |
 | `X-Processing-Time-Ms` | End-to-end latency in milliseconds |
 
 **Error responses:**
 
 | Status | Condition |
 |---|---|
-| `400` | Malformed UETR (not a valid UUID v4), empty payload, or duplicate UETR already in-flight |
+| `400` | Empty or missing `correlationKey`, empty payload, or duplicate key already in-flight |
 | `429` | `MaxPendingRequests` reached — server saturated, retry |
 | `503` | Bus or backplane not connected, or server shutting down |
 | `504` | Vendor did not reply within the timeout |
@@ -646,6 +639,13 @@ Only read when `Bus:InjectProvider` or `Bus:CaptureProvider` is `Kafka`.
 | `Backplane:Channel` | `mediator:completions` | Redis Pub/Sub channel name. All instances must share the same value. |
 | `Backplane:PerInstanceChannel` | `false` | Advanced: scope backplane to per-instance channels. Leave `false` for standard broadcast. |
 
+### Correlation
+
+| Key | Default | Description |
+|---|---|---|
+| `Correlation:MtFieldTag` | `121` | Block 3 field tag to read from MT messages. `121` is the SWIFT UETR tag. Change to `108` for end-to-end reference or any other Block 3 tag. Env var: `CORRELATION__MT_FIELD_TAG`. |
+| `Correlation:MxElementName` | `UETR` | XML element local-name to extract from MX messages. Matched namespace-agnostically. Env var: `CORRELATION__MX_ELEMENT_NAME`. |
+
 ### Log levels (runtime control)
 
 Set these via GitHub Environment variables to change log verbosity without rebuilding:
@@ -681,7 +681,7 @@ Emitted via OpenTelemetry from the `Mediator` meter and scraped by Telegraf's `i
 | `mediator.backplane.completions.received` | counter | Completion signals received from Redis |
 | `mediator.backplane.completions.local` | counter | Completions resolved on this instance |
 | `mediator.captures.dropped` | counter | Messages dropped due to full relay channel |
-| `mediator.captures.extraction_failed` | counter | Messages discarded — no UETR found |
+| `mediator.captures.extraction_failed` | counter | Messages discarded — correlation key could not be extracted |
 | `mediator.bus.reconnects` | counter | Bus connection recovery events |
 | `simulator.messages.received` | counter | MT messages consumed by the simulator |
 | `simulator.messages.forwarded` | counter | MX replies published by the simulator |
@@ -689,7 +689,7 @@ Emitted via OpenTelemetry from the `Mediator` meter and scraped by Telegraf's `i
 | `simulator.processing.latency.ms` | histogram | Simulated per-message latency |
 | `simulator.bus.reconnects` | counter | Simulator bus recovery events |
 
-**Rejection reasons** (tag on `mediator.requests.rejected`): `invalid_uetr`, `empty_payload`, `duplicate_uetr`, `shutting_down`, `bus_unavailable`, `saturated`.
+**Rejection reasons** (tag on `mediator.requests.rejected`): `invalid_correlation_key`, `empty_payload`, `duplicate_key`, `shutting_down`, `bus_unavailable`, `saturated`.
 
 ### Logs
 
@@ -700,7 +700,7 @@ Every log line carries:
 - `Environment` — from `ENVIRONMENT_NAME` env var
 
 Every log line within a request additionally carries:
-- `Uetr` — via ASP.NET Core log scope
+- `CorrelationKey` — via ASP.NET Core log scope
 
 ### Grafana dashboard
 
@@ -758,10 +758,10 @@ dotnet test tests/Mediator.Tests.Integration
 dotnet run --project src/Mediator.Api
 
 # Test a round-trip (open another terminal)
-UETR=$(python3 -c "import uuid; print(uuid.uuid4())")
+KEY=$(python3 -c "import uuid; print(uuid.uuid4())")
 curl -s -X POST http://localhost:5000/v1/messages \
   -H 'Content-Type: application/json' \
-  -d "{\"uetr\":\"$UETR\",\"payload\":\"{3:{121:$UETR}}{4:\n-}\",\"format\":0}" | jq .
+  -d "{\"correlationKey\":\"$KEY\",\"payload\":\"{3:{121:$KEY}}{4:\n-}\",\"format\":0}" | jq .
 ```
 
 ### Option B — RabbitMQ + Redis + Simulator
@@ -778,10 +778,10 @@ Bus__Provider=RabbitMq Backplane__Provider=Redis \
 dotnet run --project tools/SwiftMessagingHubSimulator -c Release
 
 # Test
-UETR=$(python3 -c "import uuid; print(uuid.uuid4())")
+KEY=$(python3 -c "import uuid; print(uuid.uuid4())")
 curl -s -X POST http://localhost:5000/v1/messages \
   -H 'Content-Type: application/json' \
-  -d "{\"uetr\":\"$UETR\",\"payload\":\"{3:{121:$UETR}}{4:\n-}\",\"format\":0}" | jq .
+  -d "{\"correlationKey\":\"$KEY\",\"payload\":\"{3:{121:$KEY}}{4:\n-}\",\"format\":0}" | jq .
 ```
 
 ### Option C — Against IBM MQ (vendor environment)

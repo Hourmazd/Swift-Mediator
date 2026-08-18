@@ -12,7 +12,7 @@ public sealed class SimulatorWorker : BackgroundService
     private readonly SimulatorOptions _options;
     private readonly SimulatorMetrics _metrics;
     private readonly ILogger<SimulatorWorker> _logger;
-    private readonly MtUetrExtractor _extractor = new();
+    private readonly MtCorrelationKeyExtractor _extractor = new("121");
 
     public SimulatorWorker(
         IOptions<SimulatorOptions> options,
@@ -114,7 +114,7 @@ public sealed class SimulatorWorker : BackgroundService
                 var body = ea.Body.ToArray();
                 try
                 {
-                    if (!_extractor.TryExtract(body, MessageFormat.Mt, out var uetr))
+                    if (!_extractor.TryExtract(body, MessageFormat.Mt, out var key))
                     {
                         _metrics.MessagesFailed.Add(1);
                         SimulatorLog.ExtractionFailed(_logger);
@@ -125,7 +125,7 @@ public sealed class SimulatorWorker : BackgroundService
                     }
 
                     _metrics.MessagesReceived.Add(1);
-                    SimulatorLog.Received(_logger, uetr);
+                    SimulatorLog.Received(_logger, key);
 
                     var delayMs = Random.Shared.Next(_options.MinLatencyMs, _options.MaxLatencyMs + 1);
                     await Task.Delay(delayMs, stoppingToken).ConfigureAwait(false);
@@ -134,7 +134,7 @@ public sealed class SimulatorWorker : BackgroundService
                         exchange: string.Empty,
                         routingKey: _options.CaptureQueue,
                         mandatory: false,
-                        body: BuildMxReply(uetr),
+                        body: BuildMxReply(key),
                         cancellationToken: CancellationToken.None)
                         .ConfigureAwait(false);
 
@@ -144,7 +144,7 @@ public sealed class SimulatorWorker : BackgroundService
 
                     _metrics.MessagesForwarded.Add(1);
                     _metrics.ProcessingLatencyMs.Record(delayMs);
-                    SimulatorLog.Forwarded(_logger, uetr, delayMs);
+                    SimulatorLog.Forwarded(_logger, key, delayMs);
                 }
                 catch (OperationCanceledException) { }
                 catch (Exception ex)

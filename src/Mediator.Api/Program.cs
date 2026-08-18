@@ -11,7 +11,6 @@ using Mediator.Core.Correlator;
 using Mediator.Core.Domain;
 using Mediator.Core.Extractors;
 using Mediator.Core.Observability;
-using Mediator.Core.Validation;
 using Mediator.Infrastructure.Backplane;
 using Mediator.Infrastructure.Bus;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
@@ -155,7 +154,13 @@ else
     builder.Services.AddSingleton<ICompletionBackplane, InProcessCompletionBackplane>();
 }
 
-builder.Services.AddSingleton<IUetrExtractor, MxUetrExtractor>();
+var correlationOpts = builder.Configuration.GetSection(CorrelationOptions.Section).Get<CorrelationOptions>() ?? new CorrelationOptions();
+builder.Services.AddSingleton(new MtCorrelationKeyExtractor(correlationOpts.MtFieldTag));
+builder.Services.AddSingleton(new MxCorrelationKeyExtractor(correlationOpts.MxElementName));
+builder.Services.AddSingleton<ICorrelationKeyExtractor>(sp => new CompositeCorrelationKeyExtractor([
+    sp.GetRequiredService<MtCorrelationKeyExtractor>(),
+    sp.GetRequiredService<MxCorrelationKeyExtractor>(),
+]));
 builder.Services.AddHostedService<CaptureService>();
 builder.Services.AddSingleton<ShutdownSignal>();
 builder.Services.AddHostedService<GracefulShutdownService>();
@@ -186,7 +191,7 @@ builder.Services.AddOpenApi(options =>
         doc.Info.Version = "v1";
         doc.Info.Description =
             "Async request/reply mediator for SWIFT vendor performance testing. " +
-            "Converts an HTTP POST into a message-bus round-trip correlated by UETR (UUID v4). " +
+            "Converts an HTTP POST into a message-bus round-trip correlated by a caller-supplied string key. " +
             "The caller supplies a pre-built MT or MX payload; the mediator injects it, " +
             "awaits the vendor's transformed reply on the capture queue, and returns it.";
         return Task.CompletedTask;
@@ -225,21 +230,23 @@ app.MapPost("/v1/messages", async (
     ILogger<Program> logger,
     CancellationToken ct) =>
 {
-    if (!UetrValidator.TryNormalize(request.Uetr, out var uetr))
+    var rawKey = request.CorrelationKey?.Trim();
+    if (string.IsNullOrEmpty(rawKey))
     {
-        metrics.RequestsRejected.Add(1, new KeyValuePair<string, object?>("reason", "invalid_uetr"));
-        MediatorLog.InvalidUetr(logger, request.Uetr);
+        metrics.RequestsRejected.Add(1, new KeyValuePair<string, object?>("reason", "invalid_correlation_key"));
+        MediatorLog.InvalidCorrelationKey(logger);
         return Results.Problem(
-            detail: "UETR must be a well-formed UUID v4.",
+            detail: "CorrelationKey is required and must not be empty.",
             statusCode: StatusCodes.Status400BadRequest);
     }
+    var key = rawKey.ToLowerInvariant();
 
-    using var _ = logger.BeginScope(new { Uetr = uetr });
+    using var _ = logger.BeginScope(new { Key = key });
 
     if (string.IsNullOrWhiteSpace(request.Payload))
     {
         metrics.RequestsRejected.Add(1, new KeyValuePair<string, object?>("reason", "empty_payload"));
-        MediatorLog.EmptyPayload(logger, uetr);
+        MediatorLog.EmptyPayload(logger, key);
         return Results.Problem(
             detail: "Payload is required.",
             statusCode: StatusCodes.Status400BadRequest);
@@ -274,7 +281,7 @@ app.MapPost("/v1/messages", async (
             statusCode: StatusCodes.Status429TooManyRequests);
     }
 
-    Activity.Current?.SetTag("uetr", uetr);
+    Activity.Current?.SetTag("correlation.key", key);
     Activity.Current?.SetTag("instance.id", InstanceId.Value);
     metrics.RequestsStarted.Add(1);
 
@@ -285,7 +292,7 @@ app.MapPost("/v1/messages", async (
     var sw = Stopwatch.StartNew();
     try
     {
-        var replyTask = correlator.RegisterAsync(uetr, TimeSpan.FromMilliseconds(timeoutMs), ct);
+        var replyTask = correlator.RegisterAsync(key, TimeSpan.FromMilliseconds(timeoutMs), ct);
         await injectBus.PublishAsync(
             new BusMessage(Encoding.UTF8.GetBytes(request.Payload), request.Format), ct)
             .ConfigureAwait(false);
@@ -297,12 +304,12 @@ app.MapPost("/v1/messages", async (
             new KeyValuePair<string, object?>("outcome", "success"));
         Activity.Current?.SetTag("outcome", "success");
 
-        httpContext.Response.Headers["X-Correlation-UETR"] = reply.Uetr;
+        httpContext.Response.Headers["X-Correlation-Key"] = reply.CorrelationKey;
         httpContext.Response.Headers["X-Processing-Time-Ms"] = sw.ElapsedMilliseconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
         return Results.Ok(new MediationResponse
         {
-            Uetr = reply.Uetr,
+            CorrelationKey = reply.CorrelationKey,
             Payload = Encoding.UTF8.GetString(reply.Payload.Span),
             Latency = sw.Elapsed,
         });
@@ -317,7 +324,7 @@ app.MapPost("/v1/messages", async (
         metrics.RequestsTimedOut.Add(1);
         metrics.RequestLatencyMs.Record(sw.Elapsed.TotalMilliseconds,
             new KeyValuePair<string, object?>("outcome", "timeout"));
-        MediatorLog.RequestTimeout(logger, uetr);
+        MediatorLog.RequestTimeout(logger, key);
         Activity.Current?.SetStatus(ActivityStatusCode.Error, "timeout");
         Activity.Current?.SetTag("outcome", "timeout");
         return Results.Problem(
@@ -327,8 +334,8 @@ app.MapPost("/v1/messages", async (
     catch (InvalidOperationException)
     {
         sw.Stop();
-        metrics.RequestsRejected.Add(1, new KeyValuePair<string, object?>("reason", "duplicate_uetr"));
-        MediatorLog.DuplicateUetr(logger, uetr);
+        metrics.RequestsRejected.Add(1, new KeyValuePair<string, object?>("reason", "duplicate_key"));
+        MediatorLog.DuplicateKey(logger, key);
         Activity.Current?.SetTag("outcome", "duplicate");
         return Results.Problem(
             detail: "A request with this UETR is already in-flight.",
@@ -340,7 +347,7 @@ app.MapPost("/v1/messages", async (
         metrics.RequestsFailed.Add(1);
         metrics.RequestLatencyMs.Record(sw.Elapsed.TotalMilliseconds,
             new KeyValuePair<string, object?>("outcome", "error"));
-        MediatorLog.RequestError(logger, ex, uetr);
+        MediatorLog.RequestError(logger, ex, key);
         Activity.Current?.SetStatus(ActivityStatusCode.Error);
         Activity.Current?.SetTag("outcome", "error");
         return Results.Problem(
@@ -352,9 +359,9 @@ app.MapPost("/v1/messages", async (
 .WithSummary("Submit a message for async mediation")
 .WithDescription(
     "Injects the caller-supplied MT or MX payload onto the message bus and awaits the vendor's " +
-    "transformed reply on the shared capture queue. Correlation is by UETR (UUID v4), which must " +
-    "be supplied by the caller and survive the vendor's MT→MX transformation unchanged. " +
-    "Response headers: X-Correlation-UETR, X-Processing-Time-Ms.")
+    "transformed reply on the shared capture queue. Correlation is by a string key extracted from " +
+    "the payload, which must be supplied by the caller and survive the vendor transformation unchanged. " +
+    "Response headers: X-Correlation-Key, X-Processing-Time-Ms.")
 .Produces<MediationResponse>(StatusCodes.Status200OK)
 .ProducesProblem(StatusCodes.Status400BadRequest)
 .ProducesProblem(StatusCodes.Status429TooManyRequests)

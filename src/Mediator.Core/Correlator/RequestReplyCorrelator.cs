@@ -10,14 +10,14 @@ public sealed class RequestReplyCorrelator : IRequestReplyCorrelator
         new(StringComparer.Ordinal);
 
     public async Task<CapturedReply> RegisterAsync(
-        string uetr, TimeSpan timeout, CancellationToken cancellationToken = default)
+        string key, TimeSpan timeout, CancellationToken cancellationToken = default)
     {
         var pending = new PendingRequest(timeout, cancellationToken);
 
-        if (!_pending.TryAdd(uetr, pending))
+        if (!_pending.TryAdd(key, pending))
         {
             pending.Dispose();
-            throw new InvalidOperationException($"A request with UETR '{uetr}' is already pending.");
+            throw new InvalidOperationException($"A request with key '{key}' is already pending.");
         }
 
         try
@@ -26,14 +26,14 @@ public sealed class RequestReplyCorrelator : IRequestReplyCorrelator
         }
         finally
         {
-            _pending.TryRemove(new KeyValuePair<string, PendingRequest>(uetr, pending));
+            _pending.TryRemove(new KeyValuePair<string, PendingRequest>(key, pending));
             pending.Dispose();
         }
     }
 
-    public bool TryComplete(string uetr, CapturedReply reply)
+    public bool TryComplete(string key, CapturedReply reply)
     {
-        if (_pending.TryGetValue(uetr, out var pending))
+        if (_pending.TryGetValue(key, out var pending))
             return pending.Tcs.TrySetResult(reply);
         return false;
     }

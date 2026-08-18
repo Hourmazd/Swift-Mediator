@@ -1,6 +1,6 @@
 namespace Mediator.Core.Domain;
 
 public readonly record struct CompletionMessage(
-    string Uetr,
+    string CorrelationKey,
     ReadOnlyMemory<byte> Payload,
     long CapturedUtcTicks);

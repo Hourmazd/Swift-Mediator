@@ -70,8 +70,8 @@ public sealed class InProcessCompletionBackplaneTests
 
         await sut.SubscribeAsync(msg =>
         {
-            var reply = new CapturedReply(msg.Uetr, msg.Payload, msg.CapturedUtcTicks);
-            correlator.TryComplete(msg.Uetr, reply);
+            var reply = new CapturedReply(msg.CorrelationKey, msg.Payload, msg.CapturedUtcTicks);
+            correlator.TryComplete(msg.CorrelationKey, reply);
             return Task.CompletedTask;
         });
 
@@ -82,7 +82,7 @@ public sealed class InProcessCompletionBackplaneTests
         await sut.PublishCompletionAsync(new CompletionMessage(uetr, replyPayload, 42L));
 
         var result = await pendingTask;
-        result.Uetr.Should().Be(uetr);
+        result.CorrelationKey.Should().Be(uetr);
         result.CapturedUtcTicks.Should().Be(42L);
         result.Payload.ToArray().Should().Equal(replyPayload);
     }

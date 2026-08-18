@@ -46,13 +46,15 @@ public sealed partial class RedisCompletionBackplane : ICompletionBackplane
 
     public async ValueTask PublishCompletionAsync(CompletionMessage message, CancellationToken cancellationToken = default)
     {
-        int size = 44 + message.Payload.Length;
+        int keyLen = Encoding.UTF8.GetByteCount(message.CorrelationKey);
+        int size = 4 + keyLen + 8 + message.Payload.Length;
         byte[] buffer = ArrayPool<byte>.Shared.Rent(size);
         try
         {
-            Encoding.ASCII.GetBytes(message.Uetr, buffer.AsSpan(0, 36));
-            BinaryPrimitives.WriteInt64LittleEndian(buffer.AsSpan(36, 8), message.CapturedUtcTicks);
-            message.Payload.Span.CopyTo(buffer.AsSpan(44));
+            BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(0, 4), keyLen);
+            Encoding.UTF8.GetBytes(message.CorrelationKey, buffer.AsSpan(4, keyLen));
+            BinaryPrimitives.WriteInt64LittleEndian(buffer.AsSpan(4 + keyLen, 8), message.CapturedUtcTicks);
+            message.Payload.Span.CopyTo(buffer.AsSpan(4 + keyLen + 8));
             ReadOnlyMemory<byte> data = buffer.AsMemory(0, size);
             await _subscriber.PublishAsync(_channel, data).ConfigureAwait(false);
         }
@@ -71,7 +73,7 @@ public sealed partial class RedisCompletionBackplane : ICompletionBackplane
     {
         if (value.IsNull) return;
         byte[]? bytes = (byte[]?)value;
-        if (bytes is null || bytes.Length < 44) return;
+        if (bytes is null || bytes.Length < 12) return;
         var msg = Deserialize(bytes);
         var h = _handler;
         if (h is null) return;
@@ -92,9 +94,12 @@ public sealed partial class RedisCompletionBackplane : ICompletionBackplane
 
     private static CompletionMessage Deserialize(byte[] bytes)
     {
-        var uetr = Encoding.ASCII.GetString(bytes, 0, 36);
-        var ticks = BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(36, 8));
-        return new CompletionMessage(uetr, new ReadOnlyMemory<byte>(bytes, 44, bytes.Length - 44), ticks);
+        int keyLen = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(0, 4));
+        if (bytes.Length < 4 + keyLen + 8) return default;
+        var key = Encoding.UTF8.GetString(bytes, 4, keyLen);
+        var ticks = BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(4 + keyLen, 8));
+        int payloadStart = 4 + keyLen + 8;
+        return new CompletionMessage(key, new ReadOnlyMemory<byte>(bytes, payloadStart, bytes.Length - payloadStart), ticks);
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Backplane subscribe failed, retrying")]

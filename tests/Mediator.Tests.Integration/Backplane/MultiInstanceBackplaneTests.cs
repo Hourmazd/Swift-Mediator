@@ -47,7 +47,7 @@ public sealed class MultiInstanceBackplaneTests : IDisposable
             response.StatusCode.Should().Be(HttpStatusCode.OK);
             var body = await response.Content.ReadFromJsonAsync<MediationResponse>();
             body.Should().NotBeNull();
-            body!.Uetr.Should().NotBeNullOrEmpty();
+            body!.CorrelationKey.Should().NotBeNullOrEmpty();
         }
     }
 
@@ -65,7 +65,7 @@ public sealed class MultiInstanceBackplaneTests : IDisposable
         var uetr = Guid.NewGuid().ToString("D").ToLowerInvariant();
         var request = new MediationRequest
         {
-            Uetr = uetr,
+            CorrelationKey = uetr,
             Payload = $"{{3:{{121:{uetr}}}}}{{4:\n-}}",
             Format = MessageFormat.Mt,
         };

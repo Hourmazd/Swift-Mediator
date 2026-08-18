@@ -22,20 +22,20 @@ public sealed class EndToEndTests
         var bus = new InMemoryMessageBus();
         var correlator = new RequestReplyCorrelator();
         var backplane = new InProcessCompletionBackplane();
-        var mxExtractor = new MxUetrExtractor();
+        var mxExtractor = new MxCorrelationKeyExtractor("UETR");
 
         await backplane.SubscribeAsync(msg =>
         {
-            correlator.TryComplete(msg.Uetr,
-                new CapturedReply(msg.Uetr, msg.Payload, msg.CapturedUtcTicks));
+            correlator.TryComplete(msg.CorrelationKey,
+                new CapturedReply(msg.CorrelationKey, msg.Payload, msg.CapturedUtcTicks));
             return Task.CompletedTask;
         }, cts.Token);
 
         _ = bus.StartCaptureConsumerAsync(async (message, ct) =>
         {
-            if (mxExtractor.TryExtract(message.Body.Span, message.Format, out var uetr))
+            if (mxExtractor.TryExtract(message.Body.Span, message.Format, out var key))
                 await backplane.PublishCompletionAsync(
-                    new CompletionMessage(uetr, message.Body, DateTime.UtcNow.Ticks), ct);
+                    new CompletionMessage(key, message.Body, DateTime.UtcNow.Ticks), ct);
         }, cts.Token);
 
         _ = bus.RunVendorSimulationAsync(cts.Token);
@@ -44,19 +44,19 @@ public sealed class EndToEndTests
     }
 
     [Fact]
-    public async Task RoundTrip_MtInject_ReturnsMxReplyWithMatchingUetr()
+    public async Task RoundTrip_MtInject_ReturnsMxReplyWithMatchingKey()
     {
         var (bus, correlator, cts) = await SetupChainAsync();
-        const string uetr = "e23a4928-879e-4e44-b049-59eb16361a49";
-        var mt = $"{{1:F01BANKBEBB3030000001}}{{3:{{121:{uetr}}}}}{{4:\r\n:20:REF001\r\n-}}";
+        const string key = "e23a4928-879e-4e44-b049-59eb16361a49";
+        var mt = $"{{1:F01BANKBEBB3030000001}}{{3:{{121:{key}}}}}{{4:\r\n:20:REF001\r\n-}}";
 
-        var replyTask = correlator.RegisterAsync(uetr, TestTimeout, cts.Token);
+        var replyTask = correlator.RegisterAsync(key, TestTimeout, cts.Token);
         await bus.PublishAsync(
             new BusMessage(Encoding.ASCII.GetBytes(mt), MessageFormat.Mt), cts.Token);
 
         var reply = await replyTask;
 
-        reply.Uetr.Should().Be(uetr);
+        reply.CorrelationKey.Should().Be(key);
         reply.Payload.IsEmpty.Should().BeFalse();
         correlator.PendingCount.Should().Be(0);
 
@@ -64,10 +64,10 @@ public sealed class EndToEndTests
     }
 
     [Fact]
-    public async Task RoundTrip_MxInject_ReturnsMxReplyWithMatchingUetr()
+    public async Task RoundTrip_MxInject_ReturnsMxReplyWithMatchingKey()
     {
         var (bus, correlator, cts) = await SetupChainAsync();
-        const string uetr = "e23a4928-879e-4e44-b049-59eb16361a49";
+        const string key = "e23a4928-879e-4e44-b049-59eb16361a49";
 
         var mxInject = $"""
             <?xml version="1.0" encoding="UTF-8"?>
@@ -75,20 +75,20 @@ public sealed class EndToEndTests
               <SctiesSttlmTxInstr>
                 <TxDtls>
                   <TxId>
-                    <UETR>{uetr}</UETR>
+                    <UETR>{key}</UETR>
                   </TxId>
                 </TxDtls>
               </SctiesSttlmTxInstr>
             </Document>
             """;
 
-        var replyTask = correlator.RegisterAsync(uetr, TestTimeout, cts.Token);
+        var replyTask = correlator.RegisterAsync(key, TestTimeout, cts.Token);
         await bus.PublishAsync(
             new BusMessage(Encoding.UTF8.GetBytes(mxInject), MessageFormat.Mx), cts.Token);
 
         var reply = await replyTask;
 
-        reply.Uetr.Should().Be(uetr);
+        reply.CorrelationKey.Should().Be(key);
         correlator.PendingCount.Should().Be(0);
 
         await cts.CancelAsync();
@@ -100,14 +100,14 @@ public sealed class EndToEndTests
         var (bus, correlator, cts) = await SetupChainAsync();
         const int count = 10_000;
 
-        var uetrs = Enumerable.Range(0, count)
+        var keys = Enumerable.Range(0, count)
             .Select(i => $"{i:x8}-0000-4000-8000-000000000000")
             .ToArray();
 
-        var tasks = uetrs.Select(async u =>
+        var tasks = keys.Select(async k =>
         {
-            var replyTask = correlator.RegisterAsync(u, TestTimeout, cts.Token);
-            var mt = $"{{3:{{121:{u}}}}}";
+            var replyTask = correlator.RegisterAsync(k, TestTimeout, cts.Token);
+            var mt = $"{{3:{{121:{k}}}}}";
             await bus.PublishAsync(
                 new BusMessage(Encoding.ASCII.GetBytes(mt), MessageFormat.Mt), cts.Token);
             return await replyTask;
@@ -116,7 +116,7 @@ public sealed class EndToEndTests
         var results = await Task.WhenAll(tasks);
 
         results.Should().HaveCount(count);
-        results.Should().AllSatisfy(r => r.Uetr.Should().NotBeNullOrEmpty());
+        results.Should().AllSatisfy(r => r.CorrelationKey.Should().NotBeNullOrEmpty());
         correlator.PendingCount.Should().Be(0);
 
         await cts.CancelAsync();
@@ -127,10 +127,10 @@ public sealed class EndToEndTests
     {
         using var cts = new CancellationTokenSource();
         var correlator = new RequestReplyCorrelator();
-        const string uetr = "e23a4928-879e-4e44-b049-59eb16361a49";
+        const string key = "e23a4928-879e-4e44-b049-59eb16361a49";
 
         Func<Task> act = () =>
-            correlator.RegisterAsync(uetr, TimeSpan.FromMilliseconds(50), cts.Token);
+            correlator.RegisterAsync(key, TimeSpan.FromMilliseconds(50), cts.Token);
 
         await act.Should().ThrowAsync<OperationCanceledException>();
         correlator.PendingCount.Should().Be(0);
