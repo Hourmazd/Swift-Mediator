@@ -2,6 +2,7 @@ using System.Threading.Channels;
 using IBM.XMS;
 using Mediator.Core.Abstractions;
 using Mediator.Core.Domain;
+using Mediator.Core.Extractors;
 using Mediator.Core.Observability;
 using Mediator.Infrastructure.Observability;
 using Microsoft.Extensions.Logging;
@@ -169,7 +170,7 @@ public sealed class IbmMqMessageBus : IMessageBus
             await foreach (var body in relay.Reader
                 .ReadAllAsync(cancellationToken).ConfigureAwait(false))
             {
-                await handler(new BusMessage(body, MessageFormat.Mx), cancellationToken)
+                await handler(new BusMessage(body, MessageFormatSniffer.Sniff(body.Span)), cancellationToken)
                     .ConfigureAwait(false);
             }
         }

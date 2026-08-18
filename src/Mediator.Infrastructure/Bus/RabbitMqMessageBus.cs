@@ -1,5 +1,6 @@
 using Mediator.Core.Abstractions;
 using Mediator.Core.Domain;
+using Mediator.Core.Extractors;
 using Mediator.Core.Observability;
 using Mediator.Infrastructure.Observability;
 using Microsoft.Extensions.Logging;
@@ -126,7 +127,8 @@ public sealed class RabbitMqMessageBus : IMessageBus
             var consumer = new AsyncEventingBasicConsumer(ch);
             consumer.ReceivedAsync += async (_, ea) =>
             {
-                var msg = new BusMessage(ea.Body.ToArray(), MessageFormat.Mx);
+                var body = ea.Body.ToArray();
+                var msg = new BusMessage(body, MessageFormatSniffer.Sniff(body));
                 try
                 {
                     await handler(msg, cancellationToken).ConfigureAwait(false);

@@ -2,6 +2,7 @@ using System.Threading.Channels;
 using Confluent.Kafka;
 using Mediator.Core.Abstractions;
 using Mediator.Core.Domain;
+using Mediator.Core.Extractors;
 using Mediator.Core.Observability;
 using Mediator.Infrastructure.Observability;
 using Microsoft.Extensions.Logging;
@@ -130,7 +131,7 @@ public sealed partial class KafkaCaptureBus : ICaptureBus
     {
         await foreach (var body in reader.ReadAllAsync(CancellationToken.None).ConfigureAwait(false))
         {
-            await handler(new BusMessage(body, MessageFormat.Mx), cancellationToken)
+            await handler(new BusMessage(body, MessageFormatSniffer.Sniff(body.Span)), cancellationToken)
                 .ConfigureAwait(false);
         }
     }
