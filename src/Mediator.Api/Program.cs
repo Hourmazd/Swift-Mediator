@@ -224,33 +224,46 @@ app.MapPost("/v1/messages", async (
     IInjectBus injectBus,
     ICaptureBus captureBus,
     ICompletionBackplane backplane,
+    ICorrelationKeyExtractor keyExtractor,
     ShutdownSignal shutdownSignal,
     MediatorMetrics metrics,
     IOptions<MediatorOptions> opts,
     ILogger<Program> logger,
     CancellationToken ct) =>
 {
-    var rawKey = request.CorrelationKey?.Trim();
-    if (string.IsNullOrEmpty(rawKey))
+    MessageFormat? format = request.Format?.ToLowerInvariant() switch
     {
-        metrics.RequestsRejected.Add(1, new KeyValuePair<string, object?>("reason", "invalid_correlation_key"));
-        MediatorLog.InvalidCorrelationKey(logger);
+        "mx" => MessageFormat.Mx,
+        null or "" or "mt" => MessageFormat.Mt,
+        _ => null,
+    };
+    if (format is null)
+    {
         return Results.Problem(
-            detail: "CorrelationKey is required and must not be empty.",
+            detail: "Format must be 'mt' or 'mx'.",
             statusCode: StatusCodes.Status400BadRequest);
     }
-    var key = rawKey.ToLowerInvariant();
-
-    using var _ = logger.BeginScope(new { Key = key });
 
     if (string.IsNullOrWhiteSpace(request.Payload))
     {
         metrics.RequestsRejected.Add(1, new KeyValuePair<string, object?>("reason", "empty_payload"));
-        MediatorLog.EmptyPayload(logger, key);
+        MediatorLog.EmptyPayload(logger);
         return Results.Problem(
             detail: "Payload is required.",
             statusCode: StatusCodes.Status400BadRequest);
     }
+
+    var payloadBytes = Encoding.UTF8.GetBytes(request.Payload);
+    if (!keyExtractor.TryExtract(payloadBytes, format.Value, out var key))
+    {
+        metrics.RequestsRejected.Add(1, new KeyValuePair<string, object?>("reason", "invalid_correlation_key"));
+        MediatorLog.InvalidCorrelationKey(logger);
+        return Results.Problem(
+            detail: "Could not extract correlation key from payload.",
+            statusCode: StatusCodes.Status400BadRequest);
+    }
+
+    using var _ = logger.BeginScope(new { Key = key });
 
     if (shutdownSignal.IsShuttingDown)
     {
@@ -294,7 +307,7 @@ app.MapPost("/v1/messages", async (
     {
         var replyTask = correlator.RegisterAsync(key, TimeSpan.FromMilliseconds(timeoutMs), ct);
         await injectBus.PublishAsync(
-            new BusMessage(Encoding.UTF8.GetBytes(request.Payload), request.Format), ct)
+            new BusMessage(payloadBytes, format.Value), ct)
             .ConfigureAwait(false);
         var reply = await replyTask.ConfigureAwait(false);
         sw.Stop();

@@ -16,11 +16,11 @@ internal static partial class MediatorLog
     [LoggerMessage(4, LogLevel.Debug, "Completion relayed to backplane, key: {Key}")]
     internal static partial void BackplaneRelay(ILogger logger, string key);
 
-    [LoggerMessage(5, LogLevel.Warning, "Empty or missing correlation key rejected")]
+    [LoggerMessage(5, LogLevel.Warning, "Correlation key could not be extracted from payload")]
     internal static partial void InvalidCorrelationKey(ILogger logger);
 
-    [LoggerMessage(6, LogLevel.Warning, "Empty payload rejected, key: {Key}")]
-    internal static partial void EmptyPayload(ILogger logger, string key);
+    [LoggerMessage(6, LogLevel.Warning, "Empty payload rejected")]
+    internal static partial void EmptyPayload(ILogger logger);
 
     [LoggerMessage(7, LogLevel.Warning, "Request rejected — server is shutting down")]
     internal static partial void RejectedShuttingDown(ILogger logger);

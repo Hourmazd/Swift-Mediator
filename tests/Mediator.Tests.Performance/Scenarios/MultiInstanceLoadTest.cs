@@ -40,9 +40,8 @@ public sealed class MultiInstanceLoadTest
             var uetr = Guid.NewGuid().ToString("D");
             var body = new MediationRequest
             {
-                CorrelationKey = uetr,
                 Payload = $"{{3:{{121:{uetr}}}}}{{4:\n-}}",
-                Format = MessageFormat.Mt,
+                Format = "mt",
             };
             var response = await client
                 .PostAsJsonAsync("/v1/messages", body)

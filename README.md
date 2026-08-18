@@ -517,18 +517,16 @@ Submit a message for async mediation.
 
 ```json
 {
-  "correlationKey": "e23a4928-879e-4e44-b049-59eb16361a49",
   "payload": "{3:{121:e23a4928-879e-4e44-b049-59eb16361a49}}{4:\n:20:REF001\n:32A:260101USD1000,00\n-}",
-  "format": 0,
+  "format": "mt",
   "timeout": "00:00:10"
 }
 ```
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `correlationKey` | string | Yes | The key used to match this request to the vendor's reply. Must be non-empty and identical to the key embedded in `payload`. Normalised to lowercase. |
-| `payload` | string | Yes | Pre-built MT or MX message body. Injected verbatim — mediator does not modify it. |
-| `format` | int | No | `0` = MT (default), `1` = MX |
+| `payload` | string | Yes | Pre-built MT or MX message body. Injected verbatim — mediator does not modify it. The correlation key is extracted from this payload. |
+| `format` | string | No | `"mt"` (default) or `"mx"`. Case-insensitive. Returns `400` if any other value is supplied. |
 | `timeout` | TimeSpan | No | Per-request timeout as `hh:mm:ss` or `hh:mm:ss.fff`. Clamped to `Mediator:MaxTimeoutMs`. Defaults to `Mediator:DefaultTimeoutMs`. |
 
 **Response (200 OK):**
@@ -552,7 +550,7 @@ Submit a message for async mediation.
 
 | Status | Condition |
 |---|---|
-| `400` | Empty or missing `correlationKey`, empty payload, or duplicate key already in-flight |
+| `400` | Invalid `format` value, empty payload, key could not be extracted from payload, or duplicate key already in-flight |
 | `429` | `MaxPendingRequests` reached — server saturated, retry |
 | `503` | Bus or backplane not connected, or server shutting down |
 | `504` | Vendor did not reply within the timeout |
@@ -761,7 +759,7 @@ dotnet run --project src/Mediator.Api
 KEY=$(python3 -c "import uuid; print(uuid.uuid4())")
 curl -s -X POST http://localhost:5000/v1/messages \
   -H 'Content-Type: application/json' \
-  -d "{\"correlationKey\":\"$KEY\",\"payload\":\"{3:{121:$KEY}}{4:\n-}\",\"format\":0}" | jq .
+  -d "{\"payload\":\"{3:{121:$KEY}}{4:\n-}\",\"format\":\"mt\"}" | jq .
 ```
 
 ### Option B — RabbitMQ + Redis + Simulator
@@ -781,7 +779,7 @@ dotnet run --project tools/SwiftMessagingHubSimulator -c Release
 KEY=$(python3 -c "import uuid; print(uuid.uuid4())")
 curl -s -X POST http://localhost:5000/v1/messages \
   -H 'Content-Type: application/json' \
-  -d "{\"correlationKey\":\"$KEY\",\"payload\":\"{3:{121:$KEY}}{4:\n-}\",\"format\":0}" | jq .
+  -d "{\"payload\":\"{3:{121:$KEY}}{4:\n-}\",\"format\":\"mt\"}" | jq .
 ```
 
 ### Option C — Against IBM MQ (vendor environment)

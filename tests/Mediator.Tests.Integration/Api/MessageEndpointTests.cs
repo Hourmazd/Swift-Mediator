@@ -28,7 +28,7 @@ public sealed class MessageEndpointTests : IClassFixture<WebApplicationFactory<P
     {
         var key = Guid.NewGuid().ToString("D").ToLowerInvariant();
         var payload = $"{{3:{{121:{key}}}}}{{4:\n-}}";
-        var request = new MediationRequest { CorrelationKey = key, Payload = payload, Format = MessageFormat.Mt };
+        var request = new MediationRequest { Payload = payload, Format = "mt" };
 
         var response = await _client.PostAsJsonAsync("/v1/messages", request);
 
@@ -48,7 +48,7 @@ public sealed class MessageEndpointTests : IClassFixture<WebApplicationFactory<P
               <FIToFICstmrCdtTrf><CdtTrfTxInf><PmtId><UETR>{key}</UETR></PmtId></CdtTrfTxInf></FIToFICstmrCdtTrf>
             </Document>
             """;
-        var request = new MediationRequest { CorrelationKey = key, Payload = payload, Format = MessageFormat.Mx };
+        var request = new MediationRequest { Payload = payload, Format = "mx" };
 
         var response = await _client.PostAsJsonAsync("/v1/messages", request);
 
@@ -59,9 +59,9 @@ public sealed class MessageEndpointTests : IClassFixture<WebApplicationFactory<P
     }
 
     [Fact]
-    public async Task Post_EmptyCorrelationKey_Returns400()
+    public async Task Post_PayloadWithNoExtractableKey_Returns400()
     {
-        var request = new MediationRequest { CorrelationKey = "", Payload = "some payload" };
+        var request = new MediationRequest { Payload = "{1:F01BANK}{4:\n-}", Format = "mt" };
 
         var response = await _client.PostAsJsonAsync("/v1/messages", request);
 
@@ -69,9 +69,9 @@ public sealed class MessageEndpointTests : IClassFixture<WebApplicationFactory<P
     }
 
     [Fact]
-    public async Task Post_WhitespaceCorrelationKey_Returns400()
+    public async Task Post_InvalidFormatString_Returns400()
     {
-        var request = new MediationRequest { CorrelationKey = "   ", Payload = "some payload" };
+        var request = new MediationRequest { Payload = "some payload", Format = "xml" };
 
         var response = await _client.PostAsJsonAsync("/v1/messages", request);
 
@@ -81,8 +81,7 @@ public sealed class MessageEndpointTests : IClassFixture<WebApplicationFactory<P
     [Fact]
     public async Task Post_EmptyPayload_Returns400()
     {
-        var key = Guid.NewGuid().ToString("D").ToLowerInvariant();
-        var request = new MediationRequest { CorrelationKey = key, Payload = "" };
+        var request = new MediationRequest { Payload = "" };
 
         var response = await _client.PostAsJsonAsync("/v1/messages", request);
 
@@ -105,9 +104,8 @@ public sealed class MessageEndpointTests : IClassFixture<WebApplicationFactory<P
         var key = Guid.NewGuid().ToString("D").ToLowerInvariant();
         var request = new MediationRequest
         {
-            CorrelationKey = key,
             Payload = $"{{3:{{121:{key}}}}}{{4:\n-}}",
-            Format = MessageFormat.Mt,
+            Format = "mt",
             Timeout = TimeSpan.FromMilliseconds(100),
         };
 

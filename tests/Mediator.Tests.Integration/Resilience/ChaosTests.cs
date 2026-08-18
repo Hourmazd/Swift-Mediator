@@ -47,9 +47,8 @@ public sealed class ChaosTests : IClassFixture<WebApplicationFactory<Program>>
         var uetr = Guid.NewGuid().ToString("D").ToLowerInvariant();
         var request = new MediationRequest
         {
-            CorrelationKey = uetr,
             Payload = $"{{3:{{121:{uetr}}}}}{{4:\n-}}",
-            Format = MessageFormat.Mt,
+            Format = "mt",
         };
 
         var response = await client.PostAsJsonAsync("/v1/messages", request);

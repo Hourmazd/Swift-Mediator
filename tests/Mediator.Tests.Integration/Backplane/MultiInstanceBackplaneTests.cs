@@ -65,9 +65,8 @@ public sealed class MultiInstanceBackplaneTests : IDisposable
         var uetr = Guid.NewGuid().ToString("D").ToLowerInvariant();
         var request = new MediationRequest
         {
-            CorrelationKey = uetr,
             Payload = $"{{3:{{121:{uetr}}}}}{{4:\n-}}",
-            Format = MessageFormat.Mt,
+            Format = "mt",
         };
         return await client.PostAsJsonAsync("/v1/messages", request);
     }
