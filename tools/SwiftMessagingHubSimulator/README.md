@@ -1,27 +1,83 @@
 # SwiftMessagingHubSimulator
 
-Stands in for a SWIFT vendor messaging hub during development and load testing.
-Reads MT messages from the inject queue, waits a configurable latency, then writes
-a reply carrying the same UETR to the capture queue — giving the mediator something
-realistic to correlate against.
+Stands in for a SWIFT vendor messaging hub during development and load testing on the test environment. Reads MT messages from the inject queue, applies a configurable per-message latency, then writes a minimal MX reply — carrying the same UETR in `<PmtId><UETR>` — to the capture queue.
 
-## How it differs from NullSink
-
-| | NullSink | SwiftMessagingHubSimulator |
-|---|---|---|
-| Latency | Fixed `DelayMs` | Random in `[MinLatencyMs, MaxLatencyMs]` |
-| Consumers | 1 | Configurable (`ConsumerCount`) |
-| Bus abstraction | Reuses mediator's `IMessageBus` adapters | Direct `RabbitMQ.Client` |
-| Reply payload | Padded MX stub | Minimal MX carrying the UETR |
-| Purpose | Calibrate mediator overhead | Simulate realistic vendor behaviour |
-
-Use **NullSink** when you want to measure the mediator's own cost with zero far-side
-interference. Use **SwiftMessagingHubSimulator** when you want a test run that looks
-like a real engagement — variable latency, concurrent consumers, realistic throughput.
+**Not deployed on vendor environments** (`env-intercope`, `env-swift`, `env-cgi`). On those environments the real vendor product fills this role.
 
 ---
 
-## Running locally
+## How It Works
+
+```
+Inject queue
+    │
+    │  (competing consumers — ConsumerCount goroutines)
+    ▼
+  Read MT message
+    │
+    │  Extract UETR from Block 3 Field 121:
+    │    {3:{121:<uetr>}}
+    ▼
+  Wait MinLatencyMs–MaxLatencyMs ms
+    │
+    │  Build minimal pacs.008 MX reply:
+    │    <?xml ...><Document><FIToFICstmrCdtTrf>
+    │      <CdtTrfTxInf><PmtId><UETR>{uetr}</UETR>
+    ▼
+Capture queue
+```
+
+The simulator does not validate the full MT structure. It only extracts the UETR, which is the only field the mediator needs to correlate the reply.
+
+---
+
+## Deployed Stack (Test VM)
+
+On the test VM the simulator runs as **five competing instances** (`simulator-1` through `simulator-5`) defined in `deploy/docker-compose.test.yml`. All five share the same RabbitMQ inject queue and capture queue alongside five mediator instances.
+
+This creates a realistic scenario: any simulator instance may consume any injected message, and any mediator instance may capture any reply — proving that the Redis Pub/Sub completion backplane correctly routes every completion to the mediator instance that registered the TCS.
+
+---
+
+## How It Differs from NullSink
+
+| | NullSink | SwiftMessagingHubSimulator |
+|---|---|---|
+| Latency | Fixed `DelayMs` (including 0) | Random in `[MinLatencyMs, MaxLatencyMs]` |
+| Consumers | 1 | Configurable `ConsumerCount` |
+| Reply payload | Padded MX stub | Minimal pacs.008 MX with the UETR |
+| Purpose | Calibrate mediator overhead with zero far-side cost | Simulate realistic vendor behaviour |
+
+Use **NullSink** when you want to measure how fast the mediator itself runs with no vendor delay.
+Use **SwiftMessagingHubSimulator** when you want a load test that looks like a real engagement — variable latency, concurrent consumers, realistic throughput.
+
+---
+
+## Configuration
+
+All settings live under the `Simulator` section and can be overridden with environment variables using the `__` double-underscore separator (e.g. `Simulator__MinLatencyMs=50`).
+
+| Variable | Default | Description |
+|---|---|---|
+| `Simulator__ConnectionString` | `amqp://guest:guest@localhost:5672` | RabbitMQ AMQP URI. Always supply via env var in deployed environments — never hard-code credentials. |
+| `Simulator__InjectQueue` | `mediator.inject` | Queue to consume from. Must match the mediator's `Bus:InjectQueue`. |
+| `Simulator__CaptureQueue` | `mediator.capture` | Queue to publish replies to. Must match the mediator's `Bus:CaptureQueue`. Note: the mediator supports multiple capture queues (comma-separated); the simulator publishes to exactly one. |
+| `Simulator__ConsumerCount` | `4` | Number of concurrent AMQP consumers. Each consumer is an independent channel. |
+| `Simulator__MinLatencyMs` | `0` | Lower bound of per-message simulated latency in ms. |
+| `Simulator__MaxLatencyMs` | `0` | Upper bound. Must be ≥ MinLatencyMs. |
+
+### Tuning guidance
+
+**`ConsumerCount`** directly controls throughput. Each consumer operates independently on its own AMQP channel with `prefetchCount: 1`. If the inject queue grows faster than the simulator drains it (i.e. the simulator is the bottleneck), raise `ConsumerCount`. The deployed stack uses 4 per instance × 5 instances = 20 total concurrent consumers.
+
+**`MinLatencyMs` / `MaxLatencyMs`** shape the latency distribution presented to the mediator. Match these to the SLA range you expect from the real vendor:
+- Both `0` — pure throughput measurement with no vendor delay (for this use NullSink instead)
+- `Min=50, Max=300` — mid-range latency spread exercising mediator timeout handling
+- `Min=100, Max=100` — fixed 100 ms to simulate a known vendor SLA
+
+---
+
+## Running Locally
 
 Start RabbitMQ and Redis with the root dev compose, then run the simulator and mediator:
 
@@ -29,79 +85,43 @@ Start RabbitMQ and Redis with the root dev compose, then run the simulator and m
 # Start RabbitMQ + Redis
 docker compose up -d
 
-# Terminal 1 — simulator
-dotnet run --project tools/SwiftMessagingHubSimulator -c Release
+# Terminal 1 — mediator (RabbitMQ bus, Redis backplane)
+Bus__Provider=RabbitMq Backplane__Provider=Redis \
+  dotnet run --project src/Mediator.Api
 
-# Terminal 2 — mediator (RabbitMQ bus, Redis backplane)
-Bus__Provider=RabbitMq Backplane__Provider=Redis dotnet run --project src/Mediator.Api
+# Terminal 2 — simulator
+dotnet run --project tools/SwiftMessagingHubSimulator -c Release
 ```
 
-Post a test message:
+Test a round-trip:
 
 ```bash
+UETR=$(python3 -c "import uuid; print(uuid.uuid4())")
 curl -s -X POST http://localhost:5000/v1/messages \
   -H 'Content-Type: application/json' \
-  -d '{"uetr":"e23a4928-879e-4e44-b049-59eb16361a49","payload":"{3:{121:e23a4928-879e-4e44-b049-59eb16361a49}}{4:\n:20:TEST\n:32A:260101USD1000,00\n-}","format":0}'
+  -d "{\"uetr\":\"$UETR\",\"payload\":\"{3:{121:$UETR}}{4:\n-}\",\"format\":0}" | jq .
 ```
 
-A `200` response with the UETR echoed back means the full inject → simulate → capture
-→ correlate path works end to end.
+A `200` response with the UETR echoed back means the full inject → simulate → capture → correlate path works end to end.
 
 ---
 
 ## Running with Docker
 
 ```bash
-# Build the image
+# Build the image (from repo root)
 docker build -f tools/SwiftMessagingHubSimulator/Dockerfile -t swift-simulator .
 
-# Run against local RabbitMQ (from docker compose)
+# Run against local RabbitMQ (started via docker compose up -d)
 docker run --rm --network host \
   -e Simulator__ConnectionString="amqp://guest:guest@localhost:5672" \
+  -e Simulator__MinLatencyMs=10 \
+  -e Simulator__MaxLatencyMs=100 \
   swift-simulator
 ```
 
 ---
 
-## Deployed stack (test VM)
+## CI/CD
 
-On the test VM the simulator runs as **three competing instances** alongside three mediator
-instances, all sharing the same RabbitMQ queues. This is defined in
-`deploy/docker-compose.test.yml` under `simulator-1`, `simulator-2`, `simulator-3`.
-
-The `build` workflow (`swift-simulator:<sha>`) and `deploy` workflow handle image publishing
-and deployment automatically. See [`docs/ci-cd.md`](../../docs/ci-cd.md) for details.
-
-The vendor VMs (`env-swift`, `env-intercope`, `env-cgi`) use `deploy/docker-compose.vendor.yml`
-which has no simulator — the real vendor product running on a separate resource group takes
-that role.
-
----
-
-## Configuration
-
-All settings live under the `Simulator` section and can be overridden with environment
-variables using the double-underscore separator.
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `Simulator__ConnectionString` | `amqp://guest:guest@localhost:5672` | RabbitMQ AMQP URI |
-| `Simulator__InjectQueue` | `mediator.inject` | Queue the mediator publishes to; the simulator consumes from here |
-| `Simulator__CaptureQueue` | `mediator.capture` | Queue the mediator captures from; the simulator publishes to here |
-| `Simulator__ConsumerCount` | `4` | Number of concurrent consumers (1–32) |
-| `Simulator__MinLatencyMs` | `10` | Lower bound of per-message latency range (0–60 000 ms) |
-| `Simulator__MaxLatencyMs` | `50` | Upper bound of per-message latency range; must be ≥ MinLatencyMs |
-
-### Tuning guidance
-
-**`ConsumerCount`** controls throughput. Each consumer is an independent channel pair
-reading from RabbitMQ with `prefetchCount: 1`. Raise it if the simulator is the
-throughput bottleneck — you'll see the inject queue depth grow while the capture queue
-stays empty. A typical starting point is one consumer per CPU core available to the
-container; the deployed stack uses `4` per instance across 3 instances = 12 total.
-
-**`MinLatencyMs` / `MaxLatencyMs`** shape the latency distribution seen by the mediator.
-Set both to the same value for a fixed delay. For realistic vendor simulation, match the
-p50 and p99 you expect from the vendor SLA — e.g. `Min=10, Max=200` gives a wide spread
-that exercises the mediator's timeout handling. Set both to `0` only when you want to
-baseline with zero far-side cost (for that use case NullSink is better suited).
+The `build` workflow builds and pushes `swift-simulator:<sha>` to ACR alongside `swift-mediator:<sha>`. The `deploy` workflow deploys both images to the test VM in the same compose stack. See [`docs/ci-cd.md`](../../docs/ci-cd.md) for the full workflow description.
