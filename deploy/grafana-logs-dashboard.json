@@ -1,0 +1,264 @@
+{
+  "__inputs": [
+    {
+      "name": "DS_LOKI",
+      "label": "Loki",
+      "description": "",
+      "type": "datasource",
+      "pluginId": "loki",
+      "pluginName": "Loki"
+    }
+  ],
+  "__requires": [
+    { "type": "grafana", "id": "grafana", "name": "Grafana", "version": "10.0.0" },
+    { "type": "datasource", "id": "loki", "name": "Loki", "version": "1.0.0" },
+    { "type": "panel", "id": "logs", "name": "Logs", "version": "" },
+    { "type": "panel", "id": "timeseries", "name": "Time series", "version": "" }
+  ],
+  "title": "Swift Mediator — Logs",
+  "uid": "swift-mediator-logs-v1",
+  "schemaVersion": 38,
+  "version": 1,
+  "refresh": "10s",
+  "time": { "from": "now-1h", "to": "now" },
+  "timepicker": {},
+  "templating": {
+    "list": [
+      {
+        "name": "environment",
+        "label": "Environment",
+        "type": "query",
+        "datasource": { "type": "loki", "uid": "loki-logs" },
+        "definition": "label_values(environment)",
+        "query": "label_values(environment)",
+        "current": { "text": "All", "value": "$__all" },
+        "includeAll": true,
+        "allValue": ".*",
+        "refresh": 2,
+        "sort": 1,
+        "hide": 0
+      },
+      {
+        "name": "level",
+        "label": "Min Level",
+        "type": "custom",
+        "query": "Error,Warning,Information",
+        "options": [
+          { "text": "Error",       "value": "Error",       "selected": false },
+          { "text": "Warning",     "value": "Warning",     "selected": false },
+          { "text": "Information", "value": "Information", "selected": true  }
+        ],
+        "current": { "text": "Information", "value": "Information" },
+        "includeAll": false,
+        "hide": 0
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Log Volume",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "collapsed": false
+    },
+    {
+      "id": 2,
+      "title": "Log Rate by Level",
+      "type": "timeseries",
+      "datasource": { "type": "loki", "uid": "loki-logs" },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 1 },
+      "options": {
+        "tooltip": { "mode": "multi", "sort": "none" },
+        "legend": { "displayMode": "list", "placement": "bottom" }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": { "lineWidth": 2, "fillOpacity": 10 }
+        },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "Errors" },   "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "red" } }] },
+          { "matcher": { "id": "byName", "options": "Warnings" }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "orange" } }] },
+          { "matcher": { "id": "byName", "options": "Info" },     "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "blue" } }] }
+        ]
+      },
+      "targets": [
+        {
+          "datasource": { "type": "loki", "uid": "loki-logs" },
+          "expr": "sum(count_over_time({service=~\"mediator.*\", environment=~\"${environment}\"} | json | level=\"Error\" [$__interval]))",
+          "legendFormat": "Errors",
+          "refId": "A"
+        },
+        {
+          "datasource": { "type": "loki", "uid": "loki-logs" },
+          "expr": "sum(count_over_time({service=~\"mediator.*\", environment=~\"${environment}\"} | json | level=\"Warning\" [$__interval]))",
+          "legendFormat": "Warnings",
+          "refId": "B"
+        },
+        {
+          "datasource": { "type": "loki", "uid": "loki-logs" },
+          "expr": "sum(count_over_time({service=~\"mediator.*\", environment=~\"${environment}\"} | json | level=\"Information\" [$__interval]))",
+          "legendFormat": "Info",
+          "refId": "C"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "row",
+      "title": "Live Log Streams",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 9 },
+      "collapsed": false
+    },
+    {
+      "id": 3,
+      "title": "All Logs",
+      "type": "logs",
+      "datasource": { "type": "loki", "uid": "loki-logs" },
+      "gridPos": { "h": 12, "w": 24, "x": 0, "y": 10 },
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": true,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "sortOrder": "Descending"
+      },
+      "targets": [
+        {
+          "datasource": { "type": "loki", "uid": "loki-logs" },
+          "expr": "{service=~\"mediator.*\", environment=~\"${environment}\"} | json | level=~\"${level}|Error|Warning\"",
+          "legendFormat": "",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "type": "row",
+      "title": "Errors & Warnings",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 22 },
+      "collapsed": false
+    },
+    {
+      "id": 4,
+      "title": "Errors",
+      "type": "logs",
+      "datasource": { "type": "loki", "uid": "loki-logs" },
+      "gridPos": { "h": 10, "w": 12, "x": 0, "y": 23 },
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "sortOrder": "Descending"
+      },
+      "targets": [
+        {
+          "datasource": { "type": "loki", "uid": "loki-logs" },
+          "expr": "{service=~\"mediator.*\", environment=~\"${environment}\"} | json | level=\"Error\"",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Warnings",
+      "type": "logs",
+      "datasource": { "type": "loki", "uid": "loki-logs" },
+      "gridPos": { "h": 10, "w": 12, "x": 12, "y": 23 },
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "sortOrder": "Descending"
+      },
+      "targets": [
+        {
+          "datasource": { "type": "loki", "uid": "loki-logs" },
+          "expr": "{service=~\"mediator.*\", environment=~\"${environment}\"} | json | level=\"Warning\"",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 30,
+      "type": "row",
+      "title": "Key Events",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 33 },
+      "collapsed": false
+    },
+    {
+      "id": 6,
+      "title": "Correlation Failures",
+      "type": "logs",
+      "datasource": { "type": "loki", "uid": "loki-logs" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 34 },
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "sortOrder": "Descending"
+      },
+      "targets": [
+        {
+          "datasource": { "type": "loki", "uid": "loki-logs" },
+          "expr": "{service=~\"mediator.*\", environment=~\"${environment}\"} |~ \"(?i)(correlation|InvalidCorrelationKey|extraction_failed)\"",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Rejections & Bus Events",
+      "type": "logs",
+      "datasource": { "type": "loki", "uid": "loki-logs" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 34 },
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "sortOrder": "Descending"
+      },
+      "targets": [
+        {
+          "datasource": { "type": "loki", "uid": "loki-logs" },
+          "expr": "{service=~\"mediator.*\", environment=~\"${environment}\"} |~ \"(?i)(rejected|saturated|reconnect|backplane|relay.failed)\"",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Shutdown & Startup Events",
+      "type": "logs",
+      "datasource": { "type": "loki", "uid": "loki-logs" },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 42 },
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "sortOrder": "Descending"
+      },
+      "targets": [
+        {
+          "datasource": { "type": "loki", "uid": "loki-logs" },
+          "expr": "{service=~\"mediator.*\", environment=~\"${environment}\"} |~ \"(?i)(started|stopping|shutdown|draining|Application started|Application is shutting)\"",
+          "refId": "A"
+        }
+      ]
+    }
+  ]
+}

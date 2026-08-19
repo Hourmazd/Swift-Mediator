@@ -1,23 +1,19 @@
-# Standalone monitoring stack — deploy once to a dedicated host.
-# All environments push metrics and logs to this instance via Telegraf sidecars.
-#
-# Usage:
-#   docker compose -f docker-compose.monitoring.yml --env-file .env.monitoring up -d
-
 services:
+
   influxdb:
-    image: influxdb:2
+    image: influxdb:latest
     ports:
       - "8086:8086"
-    volumes:
-      - influxdb-data:/var/lib/influxdb2
     environment:
       DOCKER_INFLUXDB_INIT_MODE: setup
-      DOCKER_INFLUXDB_INIT_USERNAME: admin
+      DOCKER_INFLUXDB_INIT_USERNAME: "${INFLUXDB_ADMIN_USER:-admin}"
       DOCKER_INFLUXDB_INIT_PASSWORD: "${INFLUXDB_ADMIN_PASSWORD:-DsUHBYPcF4Urs0FZgCO}"
       DOCKER_INFLUXDB_INIT_ORG: "${INFLUXDB_ORG:-EY}"
       DOCKER_INFLUXDB_INIT_BUCKET: "${INFLUXDB_BUCKET:-PerfTest}"
+      DOCKER_INFLUXDB_INIT_RETENTION: "0"
       DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: "${INFLUXDB_TOKEN:-DsUHBYPcF4Urs0FZgCOpizeW2KGsUNMyo0zmOQMUU2aav0pnMqj2JQQJ99CHAC5RqLJEqg7NAAACAZCRXGPZ}"
+    volumes:
+      - influxdb-data:/var/lib/influxdb2
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "influx", "ping"]
@@ -26,26 +22,65 @@ services:
       retries: 5
       start_period: 30s
 
-  grafana:
-    image: grafana/grafana:latest
+  loki:
+    image: grafana/loki:2.9.8
     ports:
-      - "3000:3000"
+      - "3100:3100"
+    command: -config.file=/etc/loki/local-config.yaml
+    volumes:
+      - loki-data:/loki
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3100/ready >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  promtail:
+    image: grafana/promtail:2.9.8
+    volumes:
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./promtail-config.yaml:/etc/promtail/config.yaml:ro
+    command: -config.file=/etc/promtail/config.yaml
+    depends_on:
+      loki:
+        condition: service_healthy
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:10.4.0
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: "${GRAFANA_USER:-admin}"
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_PASSWORD:-admin}"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_FEATURE_TOGGLES_ENABLE: "publicDashboards"
+      INFLUXDB_URL: "http://influxdb:8086"
+      INFLUXDB_TOKEN: "${INFLUXDB_TOKEN:-DsUHBYPcF4Urs0FZgCOpizeW2KGsUNMyo0zmOQMUU2aav0pnMqj2JQQJ99CHAC5RqLJEqg7NAAACAZCRXGPZ}"
+      INFLUXDB_ORG: "${INFLUXDB_ORG:-EY}"
+      INFLUXDB_BUCKET: "${INFLUXDB_BUCKET:-PerfTest}"
     volumes:
       - grafana-data:/var/lib/grafana
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
-    environment:
-      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:-admin}"
-      GF_SECURITY_ADMIN_USER: "${GRAFANA_ADMIN_USER:-admin}"
-      GF_USERS_ALLOW_SIGN_UP: "false"
-      INFLUXDB_URL: "http://influxdb:8086"
-      INFLUXDB_ORG: "${INFLUXDB_ORG:-EY}"
-      INFLUXDB_BUCKET: "${INFLUXDB_BUCKET:-PerfTest}"
-      INFLUXDB_TOKEN: "${INFLUXDB_TOKEN:-DsUHBYPcF4Urs0FZgCOpizeW2KGsUNMyo0zmOQMUU2aav0pnMqj2JQQJ99CHAC5RqLJEqg7NAAACAZCRXGPZ}"
+      - ./grafana-dashboard.json:/var/lib/grafana/dashboards/grafana-dashboard.json:ro
+      - ./grafana-logs-dashboard.json:/var/lib/grafana/dashboards/grafana-logs-dashboard.json:ro
     depends_on:
       influxdb:
         condition: service_healthy
+      loki:
+        condition: service_healthy
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
 
 volumes:
   influxdb-data:
   grafana-data:
+  loki-data:
