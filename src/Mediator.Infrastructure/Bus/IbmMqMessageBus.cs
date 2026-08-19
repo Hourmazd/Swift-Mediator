@@ -24,12 +24,12 @@ public sealed class IbmMqMessageBus : IMessageBus
     private readonly MediatorMetrics _metrics;
     private readonly ILogger<IbmMqMessageBus> _logger;
 
-    private MQQueueManager? _mqManager;
+    private MQQueueManager? _queueManager;
     private MQQueue? _injectQueue;
     private readonly SemaphoreSlim _publishLock = new(1, 1);
     private volatile bool _isConnected;
     private readonly CancellationTokenSource _cts = new();
-    private Task? _reconnectProbeTask;
+    private Task? _reconnectTask;
     private int _disposed;
 
     public string InjectDestination => _injectQueueName;
@@ -57,34 +57,29 @@ public sealed class IbmMqMessageBus : IMessageBus
 
     public Task InitializeAsync(CancellationToken cancellationToken)
     {
-        TryConnect(isReconnect: false);
-        _reconnectProbeTask = ReconnectProbeLoopAsync(_cts.Token);
+        Connect(isReconnect: false);
+        _reconnectTask = ReconnectLoopAsync(_cts.Token);
         return Task.CompletedTask;
     }
 
-    private Hashtable BuildConnectionProperties() => new()
-    {
-        [MQC.HOST_NAME_PROPERTY] = _host,
-        [MQC.PORT_PROPERTY] = _port,
-        [MQC.CHANNEL_PROPERTY] = _channel,
-        [MQC.TRANSPORT_PROPERTY] = MQC.TRANSPORT_MQSERIES_MANAGED,
-        [MQC.USER_ID_PROPERTY] = _userId,
-        [MQC.PASSWORD_PROPERTY] = _password,
-        [MQC.RECONNECT_OPTIONS_PROPERTY] = MQC.MQCNO_RECONNECT,
-        [MQC.RECONNECT_TIMEOUT_PROPERTY] = 300,
-    };
-
-    private void TryConnect(bool isReconnect)
+    private void Connect(bool isReconnect)
     {
         try
         {
-            var mgr = new MQQueueManager(_queueManagerName, BuildConnectionProperties());
-            var injectQ = mgr.AccessQueue(_injectQueueName,
-                MQC.MQOO_OUTPUT | MQC.MQOO_FAIL_IF_QUIESCING);
+            var props = new Hashtable
+            {
+                [MQC.TRANSPORT_PROPERTY]   = MQC.TRANSPORT_MQSERIES_MANAGED,
+                [MQC.HOST_NAME_PROPERTY]   = _host,
+                [MQC.PORT_PROPERTY]        = _port,
+                [MQC.CHANNEL_PROPERTY]     = _channel,
+                [MQC.USER_ID_PROPERTY]     = _userId,
+                [MQC.PASSWORD_PROPERTY]    = _password,
+            };
 
-            _injectQueue = injectQ;
-            _mqManager = mgr;
-            _isConnected = true;
+            var qm = new MQQueueManager(_queueManagerName, props);
+            _injectQueue  = qm.AccessQueue(_injectQueueName, MQC.MQOO_OUTPUT | MQC.MQOO_FAIL_IF_QUIESCING);
+            _queueManager = qm;
+            _isConnected  = true;
 
             if (isReconnect)
             {
@@ -104,7 +99,7 @@ public sealed class IbmMqMessageBus : IMessageBus
         try
         {
             if (_injectQueue is null)
-                throw new InvalidOperationException("IBM MQ inject queue is not available — bus is reconnecting");
+                throw new InvalidOperationException("IBM MQ inject queue not available — bus is reconnecting");
 
             var body = message.Body.ToArray();
             var msg = new MQMessage { Format = MQC.MQFMT_NONE };
@@ -131,49 +126,40 @@ public sealed class IbmMqMessageBus : IMessageBus
                 AllowSynchronousContinuations = false,
             });
 
-        var totalConsumers = _captureQueues.Count * _captureSessionCount;
-        var pollTasks = new List<Task>(totalConsumers);
+        var total = _captureQueues.Count * _captureSessionCount;
+        var polls = new List<Task>(total);
 
-        foreach (var queueName in _captureQueues)
+        foreach (var q in _captureQueues)
             for (int i = 0; i < _captureSessionCount; i++)
-                pollTasks.Add(Task.Run(
-                    () => PollQueueAsync(queueName, relay.Writer, cancellationToken),
-                    cancellationToken));
+                polls.Add(Task.Run(() => PollAsync(q, relay.Writer, cancellationToken), cancellationToken));
 
-        InfrastructureLog.IbmMqConsumersStarted(_logger, totalConsumers, string.Join(", ", _captureQueues));
+        InfrastructureLog.IbmMqConsumersStarted(_logger, total, string.Join(", ", _captureQueues));
 
         try
         {
-            await foreach (var body in relay.Reader
-                .ReadAllAsync(cancellationToken).ConfigureAwait(false))
-            {
-                await handler(
-                    new BusMessage(body, MessageFormatSniffer.Sniff(body.Span)),
-                    cancellationToken).ConfigureAwait(false);
-            }
+            await foreach (var body in relay.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+                await handler(new BusMessage(body, MessageFormatSniffer.Sniff(body.Span)), cancellationToken)
+                    .ConfigureAwait(false);
         }
         catch (OperationCanceledException) { }
         finally
         {
             relay.Writer.TryComplete();
-            try { await Task.WhenAll(pollTasks).ConfigureAwait(false); } catch { }
+            try { await Task.WhenAll(polls).ConfigureAwait(false); } catch { }
         }
     }
 
-    private async Task PollQueueAsync(
-        string queueName,
-        ChannelWriter<ReadOnlyMemory<byte>> writer,
-        CancellationToken ct)
+    private async Task PollAsync(string queueName, ChannelWriter<ReadOnlyMemory<byte>> writer, CancellationToken ct)
     {
         var gmo = new MQGetMessageOptions
         {
-            Options = MQC.MQGMO_WAIT | MQC.MQGMO_FAIL_IF_QUIESCING | MQC.MQGMO_NO_SYNCPOINT,
+            Options      = MQC.MQGMO_WAIT | MQC.MQGMO_FAIL_IF_QUIESCING | MQC.MQGMO_NO_SYNCPOINT,
             WaitInterval = 2_000,
         };
 
         while (!ct.IsCancellationRequested)
         {
-            while ((_mqManager is null || !_isConnected) && !ct.IsCancellationRequested)
+            while ((_queueManager is null || !_isConnected) && !ct.IsCancellationRequested)
                 await Task.Delay(1_000, ct).ConfigureAwait(false);
 
             if (ct.IsCancellationRequested) return;
@@ -181,9 +167,7 @@ public sealed class IbmMqMessageBus : IMessageBus
             MQQueue? queue = null;
             try
             {
-                queue = _mqManager!.AccessQueue(queueName,
-                    MQC.MQOO_INPUT_SHARED | MQC.MQOO_FAIL_IF_QUIESCING);
-
+                queue = _queueManager!.AccessQueue(queueName, MQC.MQOO_INPUT_SHARED | MQC.MQOO_FAIL_IF_QUIESCING);
                 InfrastructureLog.IbmMqPollSessionStarted(_logger, queueName);
 
                 while (!ct.IsCancellationRequested && _isConnected)
@@ -193,16 +177,14 @@ public sealed class IbmMqMessageBus : IMessageBus
                     {
                         queue.Get(msg, gmo);
                     }
-                    catch (MQException mqEx) when (mqEx.ReasonCode == MQC.MQRC_NO_MSG_AVAILABLE)
+                    catch (MQException e) when (e.ReasonCode == MQC.MQRC_NO_MSG_AVAILABLE)
                     {
                         continue;
                     }
 
                     var data = new byte[msg.MessageLength];
-                    msg.ReadFully(data);
-
-                    InfrastructureLog.IbmMqMessageReceived(
-                        _logger, msg.Format?.Trim() ?? string.Empty, queueName);
+                    msg.ReadFully(ref data);
+                    InfrastructureLog.IbmMqMessageReceived(_logger, msg.Format?.Trim() ?? string.Empty, queueName);
 
                     if (!writer.TryWrite(data))
                         InfrastructureLog.IbmMqRelayChannelFull(_logger);
@@ -222,7 +204,7 @@ public sealed class IbmMqMessageBus : IMessageBus
         }
     }
 
-    private async Task ReconnectProbeLoopAsync(CancellationToken ct)
+    private async Task ReconnectLoopAsync(CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
@@ -231,31 +213,29 @@ public sealed class IbmMqMessageBus : IMessageBus
 
             if (_isConnected) continue;
 
-            // Try to recover the existing MQQueueManager first —
-            // MQCNO_RECONNECT may have already restored the underlying connection.
-            if (_mqManager is not null)
+            if (_queueManager is not null)
             {
+                // Try to recover the existing queue manager before giving up.
                 try
                 {
                     try { _injectQueue?.Close(); } catch { }
-                    _injectQueue = _mqManager.AccessQueue(_injectQueueName,
-                        MQC.MQOO_OUTPUT | MQC.MQOO_FAIL_IF_QUIESCING);
-                    _isConnected = true;
+                    _injectQueue  = _queueManager.AccessQueue(_injectQueueName, MQC.MQOO_OUTPUT | MQC.MQOO_FAIL_IF_QUIESCING);
+                    _isConnected  = true;
                     _metrics.BusReconnects.Add(1);
                     InfrastructureLog.IbmMqConnectionRecovered(_logger);
                     continue;
                 }
                 catch
                 {
-                    // Manager permanently dead — discard it and fall through to TryConnect.
+                    // Queue manager is permanently dead — discard and create a fresh connection.
                     try { _injectQueue?.Close(); } catch { }
-                    try { _mqManager.Disconnect(); } catch { }
-                    _injectQueue = null;
-                    _mqManager = null;
+                    try { _queueManager.Disconnect(); } catch { }
+                    _injectQueue  = null;
+                    _queueManager = null;
                 }
             }
 
-            TryConnect(isReconnect: true);
+            Connect(isReconnect: true);
         }
     }
 
@@ -267,11 +247,11 @@ public sealed class IbmMqMessageBus : IMessageBus
         await _cts.CancelAsync().ConfigureAwait(false);
         _publishLock.Dispose();
 
-        if (_reconnectProbeTask is not null)
-            try { await _reconnectProbeTask.ConfigureAwait(false); } catch { }
+        if (_reconnectTask is not null)
+            try { await _reconnectTask.ConfigureAwait(false); } catch { }
 
         try { _injectQueue?.Close(); } catch { }
-        try { _mqManager?.Disconnect(); } catch { }
+        try { _queueManager?.Disconnect(); } catch { }
         _cts.Dispose();
     }
 }
