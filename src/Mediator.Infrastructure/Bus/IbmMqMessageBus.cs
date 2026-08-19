@@ -188,9 +188,20 @@ public sealed class IbmMqMessageBus : IMessageBus
 
                     if (msg.MessageLength == 0) continue;
 
-                    var data = new byte[msg.MessageLength];
-                    msg.ReadFully(ref data);
                     var mqFormat = msg.Format?.Trim() ?? string.Empty;
+                    byte[] data;
+                    if (mqFormat == MQC.MQFMT_STRING)
+                    {
+                        // ReadString converts from the message's CCSID (e.g. EBCDIC 37/1047) to .NET string;
+                        // we re-encode as UTF-8 so our extractors always see consistent text.
+                        var text = msg.ReadString(msg.MessageLength);
+                        data = System.Text.Encoding.UTF8.GetBytes(text);
+                    }
+                    else
+                    {
+                        data = new byte[msg.MessageLength];
+                        msg.ReadFully(ref data);
+                    }
                     InfrastructureLog.IbmMqMessageReceived(_logger, mqFormat, queueName);
 
                     if (_logger.IsEnabled(LogLevel.Debug))
