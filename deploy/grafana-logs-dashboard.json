@@ -1,14 +1,5 @@
 {
-  "__inputs": [
-    {
-      "name": "DS_LOKI",
-      "label": "Loki",
-      "description": "",
-      "type": "datasource",
-      "pluginId": "loki",
-      "pluginName": "Loki"
-    }
-  ],
+  "__inputs": [],
   "__requires": [
     { "type": "grafana", "id": "grafana", "name": "Grafana", "version": "10.0.0" },
     { "type": "datasource", "id": "loki", "name": "Loki", "version": "1.0.0" },
@@ -18,7 +9,7 @@
   "title": "Swift Mediator — Logs",
   "uid": "swift-mediator-logs-v1",
   "schemaVersion": 38,
-  "version": 1,
+  "version": 2,
   "refresh": "10s",
   "time": { "from": "now-1h", "to": "now" },
   "timepicker": {},
@@ -33,23 +24,23 @@
         "query": "label_values(environment)",
         "current": { "text": "All", "value": "$__all" },
         "includeAll": true,
-        "allValue": ".*",
+        "allValue": ".+",
         "refresh": 2,
         "sort": 1,
         "hide": 0
       },
       {
-        "name": "level",
-        "label": "Min Level",
-        "type": "custom",
-        "query": "Error,Warning,Information",
-        "options": [
-          { "text": "Error",       "value": "Error",       "selected": false },
-          { "text": "Warning",     "value": "Warning",     "selected": false },
-          { "text": "Information", "value": "Information", "selected": true  }
-        ],
-        "current": { "text": "Information", "value": "Information" },
-        "includeAll": false,
+        "name": "service",
+        "label": "Service",
+        "type": "query",
+        "datasource": { "type": "loki", "uid": "loki-logs" },
+        "definition": "label_values(service)",
+        "query": "label_values(service)",
+        "current": { "text": "All", "value": "$__all" },
+        "includeAll": true,
+        "allValue": ".+",
+        "refresh": 2,
+        "sort": 1,
         "hide": 0
       }
     ]
@@ -86,19 +77,19 @@
       "targets": [
         {
           "datasource": { "type": "loki", "uid": "loki-logs" },
-          "expr": "sum(count_over_time({service=~\"mediator.*\", environment=~\"${environment}\"} | json | level=\"Error\" [$__interval]))",
+          "expr": "sum(count_over_time({service=~\"${service}\", environment=~\"${environment}\"} |= \" ERR]\" [$__interval]))",
           "legendFormat": "Errors",
           "refId": "A"
         },
         {
           "datasource": { "type": "loki", "uid": "loki-logs" },
-          "expr": "sum(count_over_time({service=~\"mediator.*\", environment=~\"${environment}\"} | json | level=\"Warning\" [$__interval]))",
+          "expr": "sum(count_over_time({service=~\"${service}\", environment=~\"${environment}\"} |= \" WRN]\" [$__interval]))",
           "legendFormat": "Warnings",
           "refId": "B"
         },
         {
           "datasource": { "type": "loki", "uid": "loki-logs" },
-          "expr": "sum(count_over_time({service=~\"mediator.*\", environment=~\"${environment}\"} | json | level=\"Information\" [$__interval]))",
+          "expr": "sum(count_over_time({service=~\"${service}\", environment=~\"${environment}\"} |= \" INF]\" [$__interval]))",
           "legendFormat": "Info",
           "refId": "C"
         }
@@ -130,7 +121,7 @@
       "targets": [
         {
           "datasource": { "type": "loki", "uid": "loki-logs" },
-          "expr": "{service=~\"mediator.*\", environment=~\"${environment}\"} | json | level=~\"${level}|Error|Warning\"",
+          "expr": "{service=~\"${service}\", environment=~\"${environment}\"}",
           "legendFormat": "",
           "refId": "A"
         }
@@ -160,7 +151,7 @@
       "targets": [
         {
           "datasource": { "type": "loki", "uid": "loki-logs" },
-          "expr": "{service=~\"mediator.*\", environment=~\"${environment}\"} | json | level=\"Error\"",
+          "expr": "{service=~\"${service}\", environment=~\"${environment}\"} |= \" ERR]\"",
           "refId": "A"
         }
       ]
@@ -182,7 +173,7 @@
       "targets": [
         {
           "datasource": { "type": "loki", "uid": "loki-logs" },
-          "expr": "{service=~\"mediator.*\", environment=~\"${environment}\"} | json | level=\"Warning\"",
+          "expr": "{service=~\"${service}\", environment=~\"${environment}\"} |= \" WRN]\"",
           "refId": "A"
         }
       ]
@@ -211,7 +202,7 @@
       "targets": [
         {
           "datasource": { "type": "loki", "uid": "loki-logs" },
-          "expr": "{service=~\"mediator.*\", environment=~\"${environment}\"} |~ \"(?i)(correlation|InvalidCorrelationKey|extraction_failed)\"",
+          "expr": "{service=~\"${service}\", environment=~\"${environment}\"} |~ \"(?i)(correlation|InvalidCorrelationKey|extraction_failed)\"",
           "refId": "A"
         }
       ]
@@ -233,7 +224,7 @@
       "targets": [
         {
           "datasource": { "type": "loki", "uid": "loki-logs" },
-          "expr": "{service=~\"mediator.*\", environment=~\"${environment}\"} |~ \"(?i)(rejected|saturated|reconnect|backplane|relay.failed)\"",
+          "expr": "{service=~\"${service}\", environment=~\"${environment}\"} |~ \"(?i)(rejected|saturated|reconnect|backplane|relay.failed)\"",
           "refId": "A"
         }
       ]
@@ -255,7 +246,7 @@
       "targets": [
         {
           "datasource": { "type": "loki", "uid": "loki-logs" },
-          "expr": "{service=~\"mediator.*\", environment=~\"${environment}\"} |~ \"(?i)(started|stopping|shutdown|draining|Application started|Application is shutting)\"",
+          "expr": "{service=~\"${service}\", environment=~\"${environment}\"} |~ \"(?i)(started|stopping|shutdown|draining|Application started|Application is shutting)\"",
           "refId": "A"
         }
       ]

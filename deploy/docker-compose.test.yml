@@ -20,6 +20,8 @@ services:
 
   mediator-1: &mediator
     image: ${ACR_LOGIN_SERVER}/swift-mediator:${IMAGE_TAG}
+    labels:
+      environment: "${ENVIRONMENT_NAME:-env-test}"
     environment:
       Mediator__DefaultTimeoutMs: "${MEDIATOR_DEFAULT_TIMEOUT_MS:-30000}"
       Mediator__MaxTimeoutMs: "${MEDIATOR_MAX_TIMEOUT_MS:-60000}"
