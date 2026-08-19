@@ -127,12 +127,6 @@ public sealed class IbmMqMessageBus : IMessageBus
         Func<BusMessage, CancellationToken, Task> handler,
         CancellationToken cancellationToken = default)
     {
-        while (_connection is null)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            await Task.Delay(1_000, cancellationToken).ConfigureAwait(false);
-        }
-
         var relay = Channel.CreateBounded<ReadOnlyMemory<byte>>(
             new BoundedChannelOptions(10_000)
             {
@@ -143,44 +137,11 @@ public sealed class IbmMqMessageBus : IMessageBus
             });
 
         var totalConsumers = _captureQueues.Count * _captureSessionCount;
-        var sessions = new ISession[totalConsumers];
-        var consumers = new IMessageConsumer[totalConsumers];
-        var writer = relay.Writer;
-        int idx = 0;
+        var pollTasks = new List<Task>(totalConsumers);
 
         foreach (var queueName in _captureQueues)
-        {
             for (int i = 0; i < _captureSessionCount; i++)
-            {
-                sessions[idx] = _connection!.CreateSession(false, AcknowledgeMode.AutoAcknowledge);
-                var dest = sessions[idx].CreateQueue(queueName);
-                consumers[idx] = sessions[idx].CreateConsumer(dest);
-                var capturedQueue = queueName;
-                consumers[idx].MessageListener = new MessageListener(msg =>
-                {
-                    byte[] data;
-                    if (msg is IBytesMessage bm)
-                    {
-                        InfrastructureLog.IbmMqMessageReceived(_logger, "bytes", capturedQueue);
-                        data = new byte[(int)bm.BodyLength];
-                        bm.ReadBytes(data);
-                    }
-                    else if (msg is ITextMessage tm)
-                    {
-                        InfrastructureLog.IbmMqMessageReceived(_logger, "text", capturedQueue);
-                        data = Encoding.UTF8.GetBytes(tm.Text ?? string.Empty);
-                    }
-                    else
-                    {
-                        InfrastructureLog.IbmMqUnknownMessageType(_logger, msg.GetType().Name, capturedQueue);
-                        return;
-                    }
-                    if (!writer.TryWrite(data))
-                        InfrastructureLog.IbmMqRelayChannelFull(_logger);
-                });
-                idx++;
-            }
-        }
+                pollTasks.Add(Task.Run(() => PollQueueAsync(queueName, relay.Writer, cancellationToken)));
 
         InfrastructureLog.IbmMqConsumersStarted(_logger, totalConsumers, string.Join(", ", _captureQueues));
 
@@ -197,10 +158,73 @@ public sealed class IbmMqMessageBus : IMessageBus
         finally
         {
             relay.Writer.TryComplete();
-            for (int i = 0; i < totalConsumers; i++)
+            await Task.WhenAll(pollTasks).ConfigureAwait(false);
+        }
+    }
+
+    private async Task PollQueueAsync(string queueName, ChannelWriter<ReadOnlyMemory<byte>> writer, CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            while ((_connection is null || !_isConnected) && !ct.IsCancellationRequested)
+                await Task.Delay(1_000, ct).ConfigureAwait(false);
+
+            if (ct.IsCancellationRequested) return;
+
+            ISession? session = null;
+            IMessageConsumer? consumer = null;
+            try
             {
-                try { consumers[i].Close(); } catch { }
-                try { sessions[i].Close(); } catch { }
+                session = _connection!.CreateSession(false, AcknowledgeMode.AutoAcknowledge);
+                consumer = session.CreateConsumer(session.CreateQueue(queueName));
+                InfrastructureLog.IbmMqPollSessionStarted(_logger, queueName);
+
+                while (!ct.IsCancellationRequested && _isConnected)
+                {
+                    var msg = consumer.Receive(2_000);
+                    if (msg is null) continue;
+
+                    byte[] data;
+                    string msgType;
+                    if (msg is IBytesMessage bm)
+                    {
+                        msgType = "bytes";
+                        data = new byte[(int)bm.BodyLength];
+                        bm.ReadBytes(data);
+                    }
+                    else if (msg is ITextMessage tm)
+                    {
+                        msgType = "text";
+                        data = Encoding.UTF8.GetBytes(tm.Text ?? string.Empty);
+                    }
+                    else
+                    {
+                        InfrastructureLog.IbmMqUnknownMessageType(_logger, msg.GetType().Name, queueName);
+                        continue;
+                    }
+
+                    InfrastructureLog.IbmMqMessageReceived(_logger, msgType, queueName);
+                    if (_logger.IsEnabled(LogLevel.Debug))
+                    {
+                        var preview = Encoding.UTF8.GetString(data, 0, Math.Min(data.Length, 200))
+                            .ReplaceLineEndings(" ");
+                        InfrastructureLog.IbmMqMessagePreview(_logger, msgType, data.Length, queueName, preview);
+                    }
+
+                    if (!writer.TryWrite(data))
+                        InfrastructureLog.IbmMqRelayChannelFull(_logger);
+                }
+            }
+            catch (OperationCanceledException) { return; }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                InfrastructureLog.IbmMqPollSessionLost(_logger, queueName);
+                await Task.Delay(2_000, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                try { consumer?.Close(); } catch { }
+                try { session?.Close(); } catch { }
             }
         }
     }
@@ -235,7 +259,17 @@ public sealed class IbmMqMessageBus : IMessageBus
                 _metrics.BusReconnects.Add(1);
                 InfrastructureLog.IbmMqConnectionRecovered(_logger);
             }
-            catch { }
+            catch
+            {
+                // Transparent reconnect has permanently failed — discard the dead
+                // connection so the next iteration takes the _connection is null
+                // branch and calls TryConnect to establish a fresh connection.
+                var dead = Interlocked.Exchange(ref _connection, null);
+                _publishSession = null;
+                _publishProducer = null;
+                try { dead?.Stop(); } catch { }
+                try { dead?.Close(); } catch { }
+            }
             finally
             {
                 try { probe?.Close(); } catch { }

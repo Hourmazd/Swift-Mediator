@@ -33,4 +33,13 @@ internal static partial class InfrastructureLog
 
     [LoggerMessage(20, LogLevel.Debug, "IBM MQ message published to {Queue}, {Bytes} bytes")]
     internal static partial void IbmMqPublished(ILogger logger, string queue, int bytes);
+
+    [LoggerMessage(21, LogLevel.Debug, "IBM MQ poll session started on {Queue}")]
+    internal static partial void IbmMqPollSessionStarted(ILogger logger, string queue);
+
+    [LoggerMessage(23, LogLevel.Debug, "IBM MQ message preview ({MessageType}, {Bytes} bytes) on {Queue}: {Preview}")]
+    internal static partial void IbmMqMessagePreview(ILogger logger, string messageType, int bytes, string queue, string preview);
+
+    [LoggerMessage(22, LogLevel.Warning, "IBM MQ poll session lost on {Queue} — will restart after reconnect")]
+    internal static partial void IbmMqPollSessionLost(ILogger logger, string queue);
 }
