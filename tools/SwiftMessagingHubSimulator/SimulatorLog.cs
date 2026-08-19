@@ -22,14 +22,11 @@ internal static partial class SimulatorLog
     [LoggerMessage(Level = LogLevel.Information, Message = "RabbitMQ connection recovered")]
     internal static partial void ConnectionRecovered(ILogger logger);
 
-    [LoggerMessage(Level = LogLevel.Debug, Message = "Received {Uetr} from inject queue")]
-    internal static partial void Received(ILogger logger, string uetr);
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Received {Key} from inject queue")]
+    internal static partial void Received(ILogger logger, string key);
 
-    [LoggerMessage(Level = LogLevel.Debug, Message = "Published reply for {Uetr} after {DelayMs} ms")]
-    internal static partial void Forwarded(ILogger logger, string uetr, int delayMs);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "UETR extraction failed; message dead-lettered")]
-    internal static partial void ExtractionFailed(ILogger logger);
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Echoed {Key} to capture queue after {DelayMs} ms")]
+    internal static partial void Forwarded(ILogger logger, string key, int delayMs);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Error processing message")]
     internal static partial void ProcessingError(ILogger logger, Exception ex);

@@ -24,6 +24,9 @@ public sealed class SimulatorOptions : IValidatableObject
     [Range(0, 60_000)]
     public int MaxLatencyMs { get; set; } = 50;
 
+    [Required]
+    public string MtFieldTag { get; set; } = "121";
+
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
         if (MaxLatencyMs < MinLatencyMs)

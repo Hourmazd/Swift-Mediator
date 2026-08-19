@@ -48,6 +48,8 @@ services:
       Backplane__ConnectionString: "${REDIS_CONNECTION_STRING:-redis:6379,abortConnect=false}"
       Backplane__Channel: "${BACKPLANE_CHANNEL:-mediator:completions}"
       Backplane__PerInstanceChannel: "${BACKPLANE_PER_INSTANCE_CHANNEL:-false}"
+      Correlation__MtFieldTag: "${CORRELATION_MT_FIELD_TAG:-108}"
+      Correlation__MxElementName: "${CORRELATION_MX_ELEMENT_NAME:-UETR}"
       Serilog__MinimumLevel__Default: "${LOG_LEVEL:-Warning}"
       Serilog__MinimumLevel__Override__Mediator: "${LOG_LEVEL_MEDIATOR:-Warning}"
       ASPNETCORE_HTTP_PORTS: "8080"

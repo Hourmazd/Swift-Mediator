@@ -1,4 +1,3 @@
-using System.Text;
 using Mediator.Core.Domain;
 using Mediator.Core.Extractors;
 using Microsoft.Extensions.Options;
@@ -12,7 +11,7 @@ public sealed class SimulatorWorker : BackgroundService
     private readonly SimulatorOptions _options;
     private readonly SimulatorMetrics _metrics;
     private readonly ILogger<SimulatorWorker> _logger;
-    private readonly MtCorrelationKeyExtractor _extractor = new("121");
+    private readonly MtCorrelationKeyExtractor _extractor;
 
     public SimulatorWorker(
         IOptions<SimulatorOptions> options,
@@ -22,6 +21,7 @@ public sealed class SimulatorWorker : BackgroundService
         _options = options.Value;
         _metrics = metrics;
         _logger = logger;
+        _extractor = new MtCorrelationKeyExtractor(_options.MtFieldTag);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -114,18 +114,9 @@ public sealed class SimulatorWorker : BackgroundService
                 var body = ea.Body.ToArray();
                 try
                 {
-                    if (!_extractor.TryExtract(body, MessageFormat.Mt, out var key))
-                    {
-                        _metrics.MessagesFailed.Add(1);
-                        SimulatorLog.ExtractionFailed(_logger);
-                        await consumeChannel
-                            .BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: false, CancellationToken.None)
-                            .ConfigureAwait(false);
-                        return;
-                    }
-
+                    _extractor.TryExtract(body, MessageFormat.Mt, out var key);
                     _metrics.MessagesReceived.Add(1);
-                    SimulatorLog.Received(_logger, key);
+                    SimulatorLog.Received(_logger, key ?? "?");
 
                     var delayMs = Random.Shared.Next(_options.MinLatencyMs, _options.MaxLatencyMs + 1);
                     await Task.Delay(delayMs, stoppingToken).ConfigureAwait(false);
@@ -134,7 +125,7 @@ public sealed class SimulatorWorker : BackgroundService
                         exchange: string.Empty,
                         routingKey: _options.CaptureQueue,
                         mandatory: false,
-                        body: BuildMxReply(key),
+                        body: body,
                         cancellationToken: CancellationToken.None)
                         .ConfigureAwait(false);
 
@@ -144,7 +135,7 @@ public sealed class SimulatorWorker : BackgroundService
 
                     _metrics.MessagesForwarded.Add(1);
                     _metrics.ProcessingLatencyMs.Record(delayMs);
-                    SimulatorLog.Forwarded(_logger, key, delayMs);
+                    SimulatorLog.Forwarded(_logger, key ?? "?", delayMs);
                 }
                 catch (OperationCanceledException) { }
                 catch (Exception ex)
@@ -185,20 +176,4 @@ public sealed class SimulatorWorker : BackgroundService
         }
     }
 
-    private static ReadOnlyMemory<byte> BuildMxReply(string uetr)
-    {
-        var xml = $"""
-            <?xml version="1.0" encoding="UTF-8"?>
-            <Document xmlns="urn:iso:std:iso:20022:tech:xsd:pacs.008.001.08">
-              <FIToFICstmrCdtTrf>
-                <CdtTrfTxInf>
-                  <PmtId>
-                    <UETR>{uetr}</UETR>
-                  </PmtId>
-                </CdtTrfTxInf>
-              </FIToFICstmrCdtTrf>
-            </Document>
-            """;
-        return Encoding.UTF8.GetBytes(xml);
-    }
 }

@@ -148,6 +148,8 @@ jobs:
           IBM_MQ_USER_ID=${{ vars.IBM_MQ_USER_ID || 'app' }}
           IBM_MQ_PASSWORD=${{ secrets.IBM_MQ_PASSWORD }}
           IBM_MQ_CAPTURE_SESSION_COUNT=${{ vars.IBM_MQ_CAPTURE_SESSION_COUNT || '2' }}
+          CORRELATION_MT_FIELD_TAG=${{ vars.CORRELATION_MT_FIELD_TAG || '108' }}
+          CORRELATION_MX_ELEMENT_NAME=${{ vars.CORRELATION_MX_ELEMENT_NAME || 'UETR' }}
           LOG_LEVEL=${{ vars.LOG_LEVEL || 'Warning' }}
           LOG_LEVEL_MEDIATOR=${{ vars.LOG_LEVEL_MEDIATOR || 'Warning' }}
           ENVIRONMENT_NAME=${{ matrix.environment }}
