@@ -81,9 +81,11 @@ services:
   telegraf:
     image: telegraf:latest
     user: root
+    security_opt:
+      - apparmor:unconfined
     volumes:
       - ./telegraf.conf:/etc/telegraf/telegraf.conf:ro
-      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/run/docker.sock:/var/run/docker.sock
     environment:
       ENVIRONMENT_NAME: "${ENVIRONMENT_NAME:-unknown}"
       INFLUXDB_URL: "${INFLUXDB_URL}"
