@@ -155,9 +155,12 @@ public sealed class IbmMqMessageBus : IMessageBus
 
     private async Task PollAsync(string queueName, ChannelWriter<ReadOnlyMemory<byte>> writer, CancellationToken ct)
     {
+        // MQGMO_CONVERT instructs the queue manager to convert the message to the CCSID we request
+        // (1208 = UTF-8) before delivering it over the wire. This handles EBCDIC (CCSID 37/1047)
+        // and any other encoding the sender uses, server-side, without needing .NET encoding providers.
         var gmo = new MQGetMessageOptions
         {
-            Options      = MQC.MQGMO_WAIT | MQC.MQGMO_FAIL_IF_QUIESCING | MQC.MQGMO_NO_SYNCPOINT,
+            Options      = MQC.MQGMO_WAIT | MQC.MQGMO_FAIL_IF_QUIESCING | MQC.MQGMO_NO_SYNCPOINT | MQC.MQGMO_CONVERT,
             WaitInterval = 2_000,
         };
 
@@ -176,7 +179,8 @@ public sealed class IbmMqMessageBus : IMessageBus
 
                 while (!ct.IsCancellationRequested && _isConnected)
                 {
-                    var msg = new MQMessage();
+                    // CharacterSet = 1208 (UTF-8): with MQGMO_CONVERT the QM converts to this before delivery.
+                    var msg = new MQMessage { CharacterSet = 1208 };
                     try
                     {
                         queue.Get(msg, gmo);
@@ -188,22 +192,9 @@ public sealed class IbmMqMessageBus : IMessageBus
 
                     if (msg.MessageLength == 0) continue;
 
-                    // Keep raw format for comparison (MQC.MQFMT_STRING = "MQSTR   ", 8 chars with trailing spaces).
-                    var rawFormat = msg.Format ?? string.Empty;
-                    var mqFormat  = rawFormat.TrimEnd();
-                    byte[] data;
-                    if (rawFormat == MQC.MQFMT_STRING)
-                    {
-                        // ReadString uses msg.CharacterSet (sender's CCSID) to convert EBCDIC/other → .NET Unicode;
-                        // re-encode as UTF-8 so our extractors always see consistent text bytes.
-                        var text = msg.ReadString(msg.MessageLength);
-                        data = System.Text.Encoding.UTF8.GetBytes(text);
-                    }
-                    else
-                    {
-                        data = new byte[msg.MessageLength];
-                        msg.ReadFully(ref data);
-                    }
+                    var mqFormat = msg.Format?.TrimEnd() ?? string.Empty;
+                    var data = new byte[msg.MessageLength];
+                    msg.ReadFully(ref data);
                     InfrastructureLog.IbmMqMessageReceived(_logger, mqFormat, queueName);
 
                     if (_logger.IsEnabled(LogLevel.Debug))
