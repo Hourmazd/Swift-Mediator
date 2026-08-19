@@ -18,4 +18,19 @@ internal static partial class InfrastructureLog
 
     [LoggerMessage(13, LogLevel.Information, "IBM MQ connection recovered")]
     internal static partial void IbmMqConnectionRecovered(ILogger logger);
+
+    [LoggerMessage(16, LogLevel.Information, "IBM MQ capture consumers started: {SessionCount} session(s) on [{Queues}]")]
+    internal static partial void IbmMqConsumersStarted(ILogger logger, int sessionCount, string queues);
+
+    [LoggerMessage(17, LogLevel.Debug, "IBM MQ {MessageType} message received on queue {Queue}")]
+    internal static partial void IbmMqMessageReceived(ILogger logger, string messageType, string queue);
+
+    [LoggerMessage(18, LogLevel.Warning, "IBM MQ message of unhandled type {MessageType} on queue {Queue} — discarded")]
+    internal static partial void IbmMqUnknownMessageType(ILogger logger, string messageType, string queue);
+
+    [LoggerMessage(19, LogLevel.Warning, "IBM MQ relay channel full — captured message dropped")]
+    internal static partial void IbmMqRelayChannelFull(ILogger logger);
+
+    [LoggerMessage(20, LogLevel.Debug, "IBM MQ message published to {Queue}, {Bytes} bytes")]
+    internal static partial void IbmMqPublished(ILogger logger, string queue, int bytes);
 }

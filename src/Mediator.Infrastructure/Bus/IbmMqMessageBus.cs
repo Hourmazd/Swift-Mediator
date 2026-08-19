@@ -1,3 +1,4 @@
+using System.Text;
 using System.Threading.Channels;
 using IBM.XMS;
 using Mediator.Core.Abstractions;
@@ -114,6 +115,7 @@ public sealed class IbmMqMessageBus : IMessageBus
             var msg = _publishSession!.CreateBytesMessage();
             msg.WriteBytes(message.Body.ToArray());
             _publishProducer!.Send(msg);
+            InfrastructureLog.IbmMqPublished(_logger, _injectQueue, message.Body.Length);
         }
         finally
         {
@@ -153,17 +155,34 @@ public sealed class IbmMqMessageBus : IMessageBus
                 sessions[idx] = _connection!.CreateSession(false, AcknowledgeMode.AutoAcknowledge);
                 var dest = sessions[idx].CreateQueue(queueName);
                 consumers[idx] = sessions[idx].CreateConsumer(dest);
+                var capturedQueue = queueName;
                 consumers[idx].MessageListener = new MessageListener(msg =>
                 {
-                    if (msg is not IBytesMessage bm)
+                    byte[] data;
+                    if (msg is IBytesMessage bm)
+                    {
+                        InfrastructureLog.IbmMqMessageReceived(_logger, "bytes", capturedQueue);
+                        data = new byte[(int)bm.BodyLength];
+                        bm.ReadBytes(data);
+                    }
+                    else if (msg is ITextMessage tm)
+                    {
+                        InfrastructureLog.IbmMqMessageReceived(_logger, "text", capturedQueue);
+                        data = Encoding.UTF8.GetBytes(tm.Text ?? string.Empty);
+                    }
+                    else
+                    {
+                        InfrastructureLog.IbmMqUnknownMessageType(_logger, msg.GetType().Name, capturedQueue);
                         return;
-                    var data = new byte[(int)bm.BodyLength];
-                    bm.ReadBytes(data);
-                    writer.TryWrite(data);
+                    }
+                    if (!writer.TryWrite(data))
+                        InfrastructureLog.IbmMqRelayChannelFull(_logger);
                 });
                 idx++;
             }
         }
+
+        InfrastructureLog.IbmMqConsumersStarted(_logger, totalConsumers, string.Join(", ", _captureQueues));
 
         try
         {

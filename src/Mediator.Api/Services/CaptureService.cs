@@ -98,6 +98,8 @@ public sealed class CaptureService : BackgroundService
             return Task.CompletedTask;
         }
 
+        MediatorLog.CaptureKeyExtracted(_logger, key, msg.Format.ToString());
+
         if (!_queue.Writer.TryWrite((key, msg.Body, DateTime.UtcNow.Ticks)))
         {
             _metrics.CapturesDropped.Add(1);

@@ -39,4 +39,7 @@ internal static partial class MediatorLog
 
     [LoggerMessage(12, LogLevel.Error, "Backplane publish failed — in-flight request may not complete")]
     internal static partial void BackplanePublishFailed(ILogger logger, Exception ex);
+
+    [LoggerMessage(13, LogLevel.Debug, "Capture key extracted: {Key}, format: {Format}")]
+    internal static partial void CaptureKeyExtracted(ILogger logger, string key, string format);
 }
