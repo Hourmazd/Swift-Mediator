@@ -14,6 +14,8 @@
 #             INFLUXDB_ORG, INFLUXDB_BUCKET (org-level vars, have defaults)
 #   secret    MQ_CONNECTION_STRING, IBM_MQ_PASSWORD (only for non-default bus)
 #   org-secret INFLUXDB_URL, INFLUXDB_TOKEN (shared across all environments)
+#   org-var    LOKI_URL (central Loki push endpoint, shared across all environments)
+#   env-var    VM_HOSTNAME (per-environment label shown in Grafana; defaults to environment name)
 
 name: deploy
 
@@ -158,6 +160,8 @@ jobs:
           INFLUXDB_TOKEN=${{ secrets.INFLUXDB_TOKEN }}
           INFLUXDB_ORG=${{ vars.INFLUXDB_ORG || 'swift-mediator' }}
           INFLUXDB_BUCKET=${{ vars.INFLUXDB_BUCKET || 'mediator' }}
+          LOKI_URL=${{ vars.LOKI_URL }}
+          VM_HOSTNAME=${{ vars.VM_HOSTNAME || matrix.environment }}
           ENVEOF
 
       - name: Registry login
