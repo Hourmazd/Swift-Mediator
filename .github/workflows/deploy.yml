@@ -78,6 +78,7 @@ jobs:
       VM_HOST: ${{ vars.VM_HOST }}
       VM_USER: ${{ vars.VM_USER }}
       DEPLOY_DIR: /opt/swift-mediator
+      CORR_FIELD_TAG: ${{ vars.CORRELATION_MT_FIELD_TAG || '121' }}
 
     steps:
       - uses: actions/checkout@v4
@@ -196,7 +197,7 @@ jobs:
           CODE=$(curl -s -o /tmp/rt.json -w '%{http_code}' --max-time 15 \
             -X POST "http://${VM_HOST}:${PORT}/v1/messages" \
             -H 'Content-Type: application/json' \
-            -d "{\"payload\":\"{3:{121:$CORR_KEY}}{4:\\n-}\",\"format\":\"mt\",\"timeoutMs\":10000}")
+            -d "{\"payload\":\"{3:{${CORR_FIELD_TAG}:$CORR_KEY}}{4:\\n-}\",\"format\":\"mt\",\"timeoutMs\":10000}")
           [ "$CODE" = "200" ] || { echo "::error::round trip returned $CODE"; cat /tmp/rt.json; exit 1; }
           grep -q "$CORR_KEY" /tmp/rt.json || { echo "::error::response did not carry the correlation key"; exit 1; }
           echo "round trip ok, correlation key echoed back"
