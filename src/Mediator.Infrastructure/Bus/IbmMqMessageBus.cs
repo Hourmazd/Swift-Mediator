@@ -141,7 +141,7 @@ public sealed class IbmMqMessageBus : IMessageBus
 
         foreach (var queueName in _captureQueues)
             for (int i = 0; i < _captureSessionCount; i++)
-                pollTasks.Add(Task.Run(() => PollQueueAsync(queueName, relay.Writer, cancellationToken)));
+                pollTasks.Add(Task.Run(() => PollQueueAsync(queueName, relay.Writer, cancellationToken), cancellationToken));
 
         InfrastructureLog.IbmMqConsumersStarted(_logger, totalConsumers, string.Join(", ", _captureQueues));
 
