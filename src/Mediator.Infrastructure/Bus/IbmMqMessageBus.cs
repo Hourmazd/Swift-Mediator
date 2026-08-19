@@ -102,9 +102,13 @@ public sealed class IbmMqMessageBus : IMessageBus
                 throw new InvalidOperationException("IBM MQ inject queue not available — bus is reconnecting");
 
             var body = message.Body.ToArray();
-            var msg = new MQMessage { Format = MQC.MQFMT_NONE };
+            var msg = new MQMessage { Format = MQC.MQFMT_STRING };
             msg.Write(body, 0, body.Length);
-            _injectQueue.Put(msg, new MQPutMessageOptions());
+            var pmo = new MQPutMessageOptions
+            {
+                Options = MQC.MQPMO_NO_SYNCPOINT | MQC.MQPMO_FAIL_IF_QUIESCING,
+            };
+            _injectQueue.Put(msg, pmo);
             InfrastructureLog.IbmMqPublished(_logger, _injectQueueName, body.Length);
         }
         finally
@@ -181,6 +185,8 @@ public sealed class IbmMqMessageBus : IMessageBus
                     {
                         continue;
                     }
+
+                    if (msg.MessageLength == 0) continue;
 
                     var data = new byte[msg.MessageLength];
                     msg.ReadFully(ref data);
