@@ -34,8 +34,8 @@ internal static partial class MediatorLog
     [LoggerMessage(10, LogLevel.Warning, "Duplicate key rejected — request already in-flight, key: {Key}")]
     internal static partial void DuplicateKey(ILogger logger, string key);
 
-    [LoggerMessage(11, LogLevel.Warning, "Captured message has no extractable correlation key — discarded")]
-    internal static partial void CaptureExtractionFailed(ILogger logger);
+    [LoggerMessage(11, LogLevel.Warning, "Captured message has no extractable correlation key — discarded (sniffed format: {Format}, body bytes: {BodyBytes})")]
+    internal static partial void CaptureExtractionFailed(ILogger logger, string format, int bodyBytes);
 
     [LoggerMessage(12, LogLevel.Error, "Backplane publish failed — in-flight request may not complete")]
     internal static partial void BackplanePublishFailed(ILogger logger, Exception ex);

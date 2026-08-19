@@ -94,7 +94,7 @@ public sealed class CaptureService : BackgroundService
         if (!_keyExtractor.TryExtract(msg.Body.Span, msg.Format, out var key))
         {
             _metrics.CaptureExtractionFailed.Add(1);
-            MediatorLog.CaptureExtractionFailed(_logger);
+            MediatorLog.CaptureExtractionFailed(_logger, msg.Format.ToString(), msg.Body.Length);
             return Task.CompletedTask;
         }
 

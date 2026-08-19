@@ -190,7 +190,14 @@ public sealed class IbmMqMessageBus : IMessageBus
 
                     var data = new byte[msg.MessageLength];
                     msg.ReadFully(ref data);
-                    InfrastructureLog.IbmMqMessageReceived(_logger, msg.Format?.Trim() ?? string.Empty, queueName);
+                    var mqFormat = msg.Format?.Trim() ?? string.Empty;
+                    InfrastructureLog.IbmMqMessageReceived(_logger, mqFormat, queueName);
+
+                    if (_logger.IsEnabled(LogLevel.Debug))
+                    {
+                        var preview = System.Text.Encoding.UTF8.GetString(data, 0, Math.Min(data.Length, 500));
+                        InfrastructureLog.IbmMqMessagePreview(_logger, mqFormat, data.Length, queueName, preview);
+                    }
 
                     if (!writer.TryWrite(data))
                         InfrastructureLog.IbmMqRelayChannelFull(_logger);
