@@ -188,12 +188,14 @@ public sealed class IbmMqMessageBus : IMessageBus
 
                     if (msg.MessageLength == 0) continue;
 
-                    var mqFormat = msg.Format?.Trim() ?? string.Empty;
+                    // Keep raw format for comparison (MQC.MQFMT_STRING = "MQSTR   ", 8 chars with trailing spaces).
+                    var rawFormat = msg.Format ?? string.Empty;
+                    var mqFormat  = rawFormat.TrimEnd();
                     byte[] data;
-                    if (mqFormat == MQC.MQFMT_STRING)
+                    if (rawFormat == MQC.MQFMT_STRING)
                     {
-                        // ReadString converts from the message's CCSID (e.g. EBCDIC 37/1047) to .NET string;
-                        // we re-encode as UTF-8 so our extractors always see consistent text.
+                        // ReadString uses msg.CharacterSet (sender's CCSID) to convert EBCDIC/other → .NET Unicode;
+                        // re-encode as UTF-8 so our extractors always see consistent text bytes.
                         var text = msg.ReadString(msg.MessageLength);
                         data = System.Text.Encoding.UTF8.GetBytes(text);
                     }
