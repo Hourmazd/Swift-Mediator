@@ -5,15 +5,14 @@ datasources:
     uid: influxdb-perf
     type: influxdb
     access: proxy
-    url: ${INFLUXDB_URL}
+    url: ${INFLUXDB_URL:-http://influxdb:8086}
     jsonData:
       version: Flux
-      organization: ${INFLUXDB_ORG}
-      defaultBucket: ${INFLUXDB_BUCKET}
+      organization: ${INFLUXDB_ORG:-EY}
+      defaultBucket: ${INFLUXDB_BUCKET:-PerfTest}
       tlsSkipVerify: true
     secureJsonData:
-      token: ${INFLUXDB_TOKEN}
-    isDefault: true
+      token: "${INFLUXDB_TOKEN:-DsUHBYPcF4Urs0FZgCOpizeW2KGsUNMyo0zmOQMUU2aav0pnMqj2JQQJ99CHAC5RqLJEqg7NAAACAZCRXGPZ}"
 
   - name: Loki
     uid: loki-logs
