@@ -4,7 +4,7 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Confluent.Kafka" Version="2.15.0" />
-    <PackageReference Include="IBMXMSDotnetClient" Version="9.*" />
+    <PackageReference Include="IBMMQDotnetClient" Version="9.*" />
     <PackageReference Include="RabbitMQ.Client" Version="7.*" />
     <PackageReference Include="StackExchange.Redis" Version="2.8.*" />
   </ItemGroup>
