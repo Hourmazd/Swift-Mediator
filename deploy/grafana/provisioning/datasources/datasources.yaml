@@ -13,11 +13,11 @@ datasources:
       tlsSkipVerify: true
     secureJsonData:
       token: ${INFLUXDB_TOKEN}
-    isDefault: false
+    isDefault: true
 
   - name: Loki
     uid: loki-logs
     type: loki
     access: proxy
     url: http://loki:3100
-    isDefault: true
+    isDefault: false
