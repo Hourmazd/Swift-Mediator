@@ -7,6 +7,11 @@ COMPOSE_FILE="$SCRIPT_DIR/docker-compose.monitoring.yml"
 echo "==> Pulling latest code..."
 git -C "$SCRIPT_DIR/.." pull
 
+echo "==> Ensuring provisioning directories exist..."
+mkdir -p "$SCRIPT_DIR/grafana/provisioning/plugins"
+mkdir -p "$SCRIPT_DIR/grafana/provisioning/notifiers"
+mkdir -p "$SCRIPT_DIR/grafana/provisioning/alerting"
+
 echo "==> Restarting monitoring stack..."
 docker compose -f "$COMPOSE_FILE" pull
 docker compose -f "$COMPOSE_FILE" up -d --remove-orphans

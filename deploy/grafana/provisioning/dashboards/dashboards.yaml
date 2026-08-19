@@ -2,7 +2,7 @@ apiVersion: 1
 
 providers:
   - name: swift-mediator
-    folder: Swift Mediator
+    folder: ""
     type: file
     disableDeletion: false
     allowUiUpdates: true
