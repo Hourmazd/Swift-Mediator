@@ -45,6 +45,9 @@ builder.Services.AddOptions<BackplaneOptions>()
 
 builder.Services.AddSingleton<IRequestReplyCorrelator, RequestReplyCorrelator>();
 builder.Services.AddSingleton<MediatorMetrics>();
+builder.Services.AddOptions<InfluxDbOptions>()
+    .BindConfiguration(InfluxDbOptions.Section);
+builder.Services.AddHostedService<InfluxDbMetricsWriter>();
 
 var busOpts = builder.Configuration.GetSection(BusOptions.Section).Get<BusOptions>() ?? new BusOptions();
 var ibmOpts = builder.Configuration.GetSection(IbmMqOptions.Section).Get<IbmMqOptions>() ?? new IbmMqOptions();

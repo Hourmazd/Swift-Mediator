@@ -55,6 +55,10 @@ services:
       ASPNETCORE_HTTP_PORTS: "8080"
       DOTNET_GCServer: "1"
       ENVIRONMENT_NAME: "${ENVIRONMENT_NAME:-unknown}"
+      InfluxDb__Url: "${INFLUXDB_URL:-http://10.2.0.9:8086}"
+      InfluxDb__Token: "${INFLUXDB_TOKEN:-DsUHBYPcF4Urs0FZgCOpizeW2KGsUNMyo0zmOQMUU2aav0pnMqj2JQQJ99CHAC5RqLJEqg7NAAACAZCRXGPZ}"
+      InfluxDb__Org: "${INFLUXDB_ORG:-EY}"
+      InfluxDb__Bucket: "${INFLUXDB_BUCKET:-PerfTest}"
     depends_on:
       redis:
         condition: service_healthy
@@ -77,24 +81,6 @@ services:
 
   mediator-5:
     <<: *mediator
-
-  telegraf:
-    image: telegraf:latest
-    user: root
-    security_opt:
-      - apparmor:unconfined
-    volumes:
-      - ./telegraf.conf:/etc/telegraf/telegraf.conf:ro
-      - /var/run/docker.sock:/var/run/docker.sock
-    environment:
-      ENVIRONMENT_NAME: "${ENVIRONMENT_NAME:-unknown}"
-      INFLUXDB_URL: "${INFLUXDB_URL}"
-      INFLUXDB_TOKEN: "${INFLUXDB_TOKEN}"
-      INFLUXDB_ORG: "${INFLUXDB_ORG:-swift-mediator}"
-      INFLUXDB_BUCKET: "${INFLUXDB_BUCKET:-mediator}"
-    restart: unless-stopped
-    depends_on:
-      - mediator-1
 
   redis:
     image: redis:7-alpine
