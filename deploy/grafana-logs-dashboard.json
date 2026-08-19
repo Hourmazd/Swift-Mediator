@@ -9,7 +9,7 @@
   "title": "Swift Mediator — Logs",
   "uid": "swift-mediator-logs-v1",
   "schemaVersion": 38,
-  "version": 2,
+  "version": 3,
   "refresh": "10s",
   "time": { "from": "now-1h", "to": "now" },
   "timepicker": {},
@@ -22,6 +22,20 @@
         "datasource": { "type": "loki", "uid": "loki-logs" },
         "definition": "label_values(environment)",
         "query": "label_values(environment)",
+        "current": { "text": "All", "value": "$__all" },
+        "includeAll": true,
+        "allValue": ".+",
+        "refresh": 2,
+        "sort": 1,
+        "hide": 0
+      },
+      {
+        "name": "hostname",
+        "label": "VM",
+        "type": "query",
+        "datasource": { "type": "loki", "uid": "loki-logs" },
+        "definition": "label_values(hostname)",
+        "query": "label_values(hostname)",
         "current": { "text": "All", "value": "$__all" },
         "includeAll": true,
         "allValue": ".+",
@@ -77,19 +91,19 @@
       "targets": [
         {
           "datasource": { "type": "loki", "uid": "loki-logs" },
-          "expr": "sum(count_over_time({service=~\"${service}\", environment=~\"${environment}\"} |= \" ERR]\" [$__interval]))",
+          "expr": "sum(count_over_time({service=~\"${service}\", environment=~\"${environment}\", hostname=~\"${hostname}\"} |= \" ERR]\" [$__interval]))",
           "legendFormat": "Errors",
           "refId": "A"
         },
         {
           "datasource": { "type": "loki", "uid": "loki-logs" },
-          "expr": "sum(count_over_time({service=~\"${service}\", environment=~\"${environment}\"} |= \" WRN]\" [$__interval]))",
+          "expr": "sum(count_over_time({service=~\"${service}\", environment=~\"${environment}\", hostname=~\"${hostname}\"} |= \" WRN]\" [$__interval]))",
           "legendFormat": "Warnings",
           "refId": "B"
         },
         {
           "datasource": { "type": "loki", "uid": "loki-logs" },
-          "expr": "sum(count_over_time({service=~\"${service}\", environment=~\"${environment}\"} |= \" INF]\" [$__interval]))",
+          "expr": "sum(count_over_time({service=~\"${service}\", environment=~\"${environment}\", hostname=~\"${hostname}\"} |= \" INF]\" [$__interval]))",
           "legendFormat": "Info",
           "refId": "C"
         }
@@ -110,8 +124,8 @@
       "gridPos": { "h": 12, "w": 24, "x": 0, "y": 10 },
       "options": {
         "showTime": true,
-        "showLabels": false,
-        "showCommonLabels": true,
+        "showLabels": true,
+        "showCommonLabels": false,
         "wrapLogMessage": true,
         "prettifyLogMessage": false,
         "enableLogDetails": true,
@@ -121,7 +135,7 @@
       "targets": [
         {
           "datasource": { "type": "loki", "uid": "loki-logs" },
-          "expr": "{service=~\"${service}\", environment=~\"${environment}\"}",
+          "expr": "{service=~\"${service}\", environment=~\"${environment}\", hostname=~\"${hostname}\"}",
           "legendFormat": "",
           "refId": "A"
         }
@@ -142,7 +156,7 @@
       "gridPos": { "h": 10, "w": 12, "x": 0, "y": 23 },
       "options": {
         "showTime": true,
-        "showLabels": false,
+        "showLabels": true,
         "wrapLogMessage": true,
         "enableLogDetails": true,
         "dedupStrategy": "none",
@@ -151,7 +165,7 @@
       "targets": [
         {
           "datasource": { "type": "loki", "uid": "loki-logs" },
-          "expr": "{service=~\"${service}\", environment=~\"${environment}\"} |= \" ERR]\"",
+          "expr": "{service=~\"${service}\", environment=~\"${environment}\", hostname=~\"${hostname}\"} |= \" ERR]\"",
           "refId": "A"
         }
       ]
@@ -164,7 +178,7 @@
       "gridPos": { "h": 10, "w": 12, "x": 12, "y": 23 },
       "options": {
         "showTime": true,
-        "showLabels": false,
+        "showLabels": true,
         "wrapLogMessage": true,
         "enableLogDetails": true,
         "dedupStrategy": "none",
@@ -173,7 +187,7 @@
       "targets": [
         {
           "datasource": { "type": "loki", "uid": "loki-logs" },
-          "expr": "{service=~\"${service}\", environment=~\"${environment}\"} |= \" WRN]\"",
+          "expr": "{service=~\"${service}\", environment=~\"${environment}\", hostname=~\"${hostname}\"} |= \" WRN]\"",
           "refId": "A"
         }
       ]
@@ -193,7 +207,7 @@
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 34 },
       "options": {
         "showTime": true,
-        "showLabels": false,
+        "showLabels": true,
         "wrapLogMessage": true,
         "enableLogDetails": true,
         "dedupStrategy": "none",
@@ -202,7 +216,7 @@
       "targets": [
         {
           "datasource": { "type": "loki", "uid": "loki-logs" },
-          "expr": "{service=~\"${service}\", environment=~\"${environment}\"} |~ \"(?i)(correlation|InvalidCorrelationKey|extraction_failed)\"",
+          "expr": "{service=~\"${service}\", environment=~\"${environment}\", hostname=~\"${hostname}\"} |~ \"(?i)(correlation|InvalidCorrelationKey|extraction_failed)\"",
           "refId": "A"
         }
       ]
@@ -215,7 +229,7 @@
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 34 },
       "options": {
         "showTime": true,
-        "showLabels": false,
+        "showLabels": true,
         "wrapLogMessage": true,
         "enableLogDetails": true,
         "dedupStrategy": "none",
@@ -224,7 +238,7 @@
       "targets": [
         {
           "datasource": { "type": "loki", "uid": "loki-logs" },
-          "expr": "{service=~\"${service}\", environment=~\"${environment}\"} |~ \"(?i)(rejected|saturated|reconnect|backplane|relay.failed)\"",
+          "expr": "{service=~\"${service}\", environment=~\"${environment}\", hostname=~\"${hostname}\"} |~ \"(?i)(rejected|saturated|reconnect|backplane|relay.failed)\"",
           "refId": "A"
         }
       ]
@@ -237,7 +251,7 @@
       "gridPos": { "h": 8, "w": 24, "x": 0, "y": 42 },
       "options": {
         "showTime": true,
-        "showLabels": false,
+        "showLabels": true,
         "wrapLogMessage": true,
         "enableLogDetails": true,
         "dedupStrategy": "none",
@@ -246,7 +260,7 @@
       "targets": [
         {
           "datasource": { "type": "loki", "uid": "loki-logs" },
-          "expr": "{service=~\"${service}\", environment=~\"${environment}\"} |~ \"(?i)(started|stopping|shutdown|draining|Application started|Application is shutting)\"",
+          "expr": "{service=~\"${service}\", environment=~\"${environment}\", hostname=~\"${hostname}\"} |~ \"(?i)(started|stopping|shutdown|draining|Application started|Application is shutting)\"",
           "refId": "A"
         }
       ]
