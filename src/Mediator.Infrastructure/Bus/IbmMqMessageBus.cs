@@ -112,9 +112,11 @@ public sealed class IbmMqMessageBus : IMessageBus
         await _publishLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var msg = _publishSession!.CreateBytesMessage();
+            if (_publishSession is null || _publishProducer is null)
+                throw new InvalidOperationException("IBM MQ publish session is not available — bus is reconnecting");
+            var msg = _publishSession.CreateBytesMessage();
             msg.WriteBytes(message.Body.ToArray());
-            _publishProducer!.Send(msg);
+            _publishProducer.Send(msg);
             InfrastructureLog.IbmMqPublished(_logger, _injectQueue, message.Body.Length);
         }
         finally
@@ -158,7 +160,7 @@ public sealed class IbmMqMessageBus : IMessageBus
         finally
         {
             relay.Writer.TryComplete();
-            await Task.WhenAll(pollTasks).ConfigureAwait(false);
+            try { await Task.WhenAll(pollTasks).ConfigureAwait(false); } catch { }
         }
     }
 
