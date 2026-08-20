@@ -427,3 +427,8 @@ FodyWeavers.xsd
 *.msix
 *.msm
 *.msp
+
+# GitHub bootstrap — var files are committed, secret files are not
+!deploy/github-vars/
+!deploy/github-vars/*.env
+deploy/github-secrets/

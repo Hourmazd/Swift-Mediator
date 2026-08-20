@@ -6,16 +6,13 @@
 #
 # Runner prerequisite: rsync must be installed (sudo apt install rsync).
 #
-# Required, per GitHub Environment:
-#   variable  ACR_LOGIN_SERVER, HOST_PORT, VM_HOST, VM_USER
-#   secret    ACR_USERNAME, ACR_PASSWORD, VM_SSH_KEY
-#   optional  BUS_PROVIDER, INJECT_QUEUE, CAPTURE_QUEUE, BACKPLANE_PROVIDER,
-#             MEDIATOR_*, SIMULATOR_*, BACKPLANE_*, IBM_MQ_* (all have defaults)
-#             INFLUXDB_ORG, INFLUXDB_BUCKET (org-level vars, have defaults)
-#   secret    MQ_CONNECTION_STRING, IBM_MQ_PASSWORD (only for non-default bus)
-#   org-secret INFLUXDB_URL, INFLUXDB_TOKEN (shared across all environments)
-#   org-var    LOKI_URL (central Loki push endpoint, shared across all environments)
-#   env-var    VM_HOSTNAME (per-environment label shown in Grafana; defaults to environment name)
+# Configuration: GitHub Environment Variables (vars.*) for all settings.
+# The only GitHub Secret is VM_SSH_KEY — set it manually in each GitHub environment.
+# Required per environment — see deploy/github-vars/<env>.env for the full list.
+#   VM_HOST, VM_USER, ACR_LOGIN_SERVER, ACR_USERNAME, ACR_PASSWORD
+#   IBM_MQ_HOST, IBM_MQ_PASSWORD, INJECT_QUEUE, CAPTURE_QUEUE
+#   INFLUXDB_URL, INFLUXDB_TOKEN, INFLUXDB_ORG, INFLUXDB_BUCKET, LOKI_URL
+# Run deploy/bootstrap-vars.sh (or the bootstrap-env workflow) to push var files to GitHub.
 
 name: deploy
 
@@ -44,7 +41,7 @@ jobs:
       - id: parse
         run: |
           set -euo pipefail
-          KNOWN="env-test env-cgi env-swift env-intercope"
+          KNOWN="env-test env-cgi-inbound env-cgi-outbound env-swift-inbound env-swift-outbound env-intercope-inbound env-intercope-outbound"
           SELECTED=$(echo "${{ inputs.environments }}" | tr ',' ' ' | tr -s ' ')
           OUT=""
           for e in $SELECTED; do
@@ -119,7 +116,7 @@ jobs:
           BUS_PROVIDER=${{ vars.BUS_PROVIDER || 'InMemory'}}
           BUS_INJECT_PROVIDER=${{ vars.BUS_INJECT_PROVIDER || '' }}
           BUS_CAPTURE_PROVIDER=${{ vars.BUS_CAPTURE_PROVIDER || '' }}
-          MQ_CONNECTION_STRING=${{ secrets.MQ_CONNECTION_STRING }}
+          MQ_CONNECTION_STRING=${{ vars.MQ_CONNECTION_STRING }}
           INJECT_QUEUE=${{ vars.INJECT_QUEUE || 'mediator.inject' }}
           MT_INJECT_QUEUE=${{ vars.MT_INJECT_QUEUE || '' }}
           MX_INJECT_QUEUE=${{ vars.MX_INJECT_QUEUE || '' }}
@@ -151,15 +148,17 @@ jobs:
           IBM_MQ_CHANNEL=${{ vars.IBM_MQ_CHANNEL || 'DEV.APP.SVRCONN' }}
           IBM_MQ_QUEUE_MANAGER=${{ vars.IBM_MQ_QUEUE_MANAGER || 'QM1' }}
           IBM_MQ_USER_ID=${{ vars.IBM_MQ_USER_ID || 'app' }}
-          IBM_MQ_PASSWORD=${{ secrets.IBM_MQ_PASSWORD }}
+          IBM_MQ_PASSWORD=${{ vars.IBM_MQ_PASSWORD }}
           IBM_MQ_CAPTURE_SESSION_COUNT=${{ vars.IBM_MQ_CAPTURE_SESSION_COUNT || '2' }}
+          IBM_MQ_INJECT_POOL_SIZE=${{ vars.IBM_MQ_INJECT_POOL_SIZE || '4' }}
+          IBM_MQ_CAPTURE_WAIT_INTERVAL_MS=${{ vars.IBM_MQ_CAPTURE_WAIT_INTERVAL_MS || '5000' }}
           CORRELATION_MT_FIELD_TAG=${{ vars.CORRELATION_MT_FIELD_TAG || '108' }}
           CORRELATION_MX_ELEMENT_NAME=${{ vars.CORRELATION_MX_ELEMENT_NAME || 'UETR' }}
           LOG_LEVEL=${{ vars.LOG_LEVEL || 'Warning' }}
           LOG_LEVEL_MEDIATOR=${{ vars.LOG_LEVEL_MEDIATOR || 'Warning' }}
           ENVIRONMENT_NAME=${{ matrix.environment }}
-          INFLUXDB_URL=${{ secrets.INFLUXDB_URL }}
-          INFLUXDB_TOKEN=${{ secrets.INFLUXDB_TOKEN }}
+          INFLUXDB_URL=${{ vars.INFLUXDB_URL }}
+          INFLUXDB_TOKEN=${{ vars.INFLUXDB_TOKEN }}
           INFLUXDB_ORG=${{ vars.INFLUXDB_ORG || 'swift-mediator' }}
           INFLUXDB_BUCKET=${{ vars.INFLUXDB_BUCKET || 'mediator' }}
           LOKI_URL=${{ vars.LOKI_URL }}
@@ -168,9 +167,9 @@ jobs:
 
       - name: Registry login
         run: |
-          echo "${{ secrets.ACR_PASSWORD }}" \
+          echo "${{ vars.ACR_PASSWORD }}" \
             | ssh "$VM_USER@$VM_HOST" \
-                "docker login '${{ vars.ACR_LOGIN_SERVER }}' --username '${{ secrets.ACR_USERNAME }}' --password-stdin"
+                "docker login '${{ vars.ACR_LOGIN_SERVER }}' --username '${{ vars.ACR_USERNAME }}' --password-stdin"
 
       - name: Deploy
         run: |

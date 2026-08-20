@@ -78,9 +78,9 @@ jobs:
       - name: Registry login
         if: github.event_name != 'pull_request'
         run: |
-          echo "${{ secrets.ACR_PASSWORD }}" \
+          echo "${{ vars.ACR_PASSWORD }}" \
             | docker login "${{ vars.ACR_LOGIN_SERVER }}" \
-                --username "${{ secrets.ACR_USERNAME }}" --password-stdin
+                --username "${{ vars.ACR_USERNAME }}" --password-stdin
 
       # No :latest tag on purpose. Every deploy names an exact commit, so any number in a
       # performance report can be traced back to the build that produced it.

@@ -26,7 +26,7 @@ jobs:
       - id: parse
         run: |
           set -euo pipefail
-          KNOWN="env-test env-cgi env-swift env-intercope"
+          KNOWN="env-test env-cgi-inbound env-cgi-outbound env-swift-inbound env-swift-outbound env-intercope-inbound env-intercope-outbound"
           SELECTED=$(echo "${{ inputs.environments }}" | tr ',' ' ' | tr -s ' ')
           OUT=""
           for e in $SELECTED; do
@@ -71,8 +71,8 @@ jobs:
           FAIL=0
           check() { if [ -n "$2" ]; then printf "ok    %s\n" "$1"; else printf "FAIL  %s is empty\n" "$1"; FAIL=1; fi; }
           check ACR_LOGIN_SERVER "${{ vars.ACR_LOGIN_SERVER }}"
-          check ACR_USERNAME     "${{ secrets.ACR_USERNAME }}"
-          check ACR_PASSWORD     "${{ secrets.ACR_PASSWORD }}"
+          check ACR_USERNAME     "${{ vars.ACR_USERNAME }}"
+          check ACR_PASSWORD     "${{ vars.ACR_PASSWORD }}"
           PROVIDER="${{ vars.BUS_PROVIDER || 'InMemory' }}"
           echo "note  bus provider is $PROVIDER"
           if [ "$PROVIDER" = "IbmMq" ]; then
@@ -83,17 +83,17 @@ jobs:
             echo "note  MT_INJECT_QUEUE=${MT_INJECT_QUEUE:-<falls back to INJECT_QUEUE>}"
             echo "note  MX_INJECT_QUEUE=${MX_INJECT_QUEUE:-<falls back to INJECT_QUEUE>}"
             check CAPTURE_QUEUE    "${{ vars.CAPTURE_QUEUE }}"
-            check MQ_USER          "${{ secrets.MQ_USER }}"
-            check MQ_PASSWORD      "${{ secrets.MQ_PASSWORD }}"
+            check MQ_USER          "${{ vars.MQ_USER }}"
+            check MQ_PASSWORD      "${{ vars.MQ_PASSWORD }}"
           fi
           exit $FAIL
 
       - name: Registry reachable
         run: |
           set -euo pipefail
-          echo "${{ secrets.ACR_PASSWORD }}" \
+          echo "${{ vars.ACR_PASSWORD }}" \
             | docker login "${{ vars.ACR_LOGIN_SERVER }}" \
-                --username "${{ secrets.ACR_USERNAME }}" --password-stdin >/dev/null \
+                --username "${{ vars.ACR_USERNAME }}" --password-stdin >/dev/null \
             && echo "ok    registry login" \
             || { echo "FAIL  cannot log in to the registry from this host"; exit 1; }
 

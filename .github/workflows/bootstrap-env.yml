@@ -1,0 +1,89 @@
+# Sync GitHub environment variables from deploy/github-vars/<env>.env.
+# All config lives here. VM_SSH_KEY is the only GitHub Secret (set manually per environment).
+#
+# Triggers automatically on push to main when any var file changes.
+# Also runnable manually to force-sync a specific environment.
+#
+# Requires: GH_ADMIN_TOKEN org-level variable — a PAT with repo scope.
+
+name: bootstrap-env
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'deploy/github-vars/**.env'
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Environment to sync (e.g. env-intercope-inbound). Leave empty to sync all."
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.detect.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - id: detect
+        name: Detect environments to sync
+        run: |
+          set -euo pipefail
+          KNOWN="env-test env-cgi-inbound env-cgi-outbound env-swift-inbound env-swift-outbound env-intercope-inbound env-intercope-outbound"
+
+          if [[ -n "${{ inputs.environment }}" ]]; then
+            # Manual run — use the specified environment
+            ENV="${{ inputs.environment }}"
+            case " $KNOWN " in
+              *" $ENV "*) ;;
+              *) echo "::error::unknown environment '$ENV'"; exit 1 ;;
+            esac
+            ENVS="$ENV"
+          else
+            # Push trigger — detect which var files changed
+            CHANGED=$(git diff --name-only HEAD~1 HEAD -- 'deploy/github-vars/*.env' 2>/dev/null || \
+                      git diff --name-only HEAD -- 'deploy/github-vars/*.env')
+            ENVS=""
+            for f in $CHANGED; do
+              # extract env name from filename: deploy/github-vars/env-foo.env → env-foo
+              base=$(basename "$f" .env)
+              case " $KNOWN " in
+                *" $base "*) ENVS="$ENVS $base" ;;
+                *) echo "::warning::skipping unrecognised file $f" ;;
+              esac
+            done
+          fi
+
+          if [[ -z "${ENVS// /}" ]]; then
+            echo "::notice::no recognised environments to sync"
+            echo 'matrix=[]' >> "$GITHUB_OUTPUT"
+          else
+            OUT=""
+            for e in $ENVS; do OUT="$OUT\"$e\","; done
+            echo "matrix=[${OUT%,}]" >> "$GITHUB_OUTPUT"
+          fi
+
+  sync:
+    needs: detect
+    if: needs.detect.outputs.matrix != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: ${{ fromJson(needs.detect.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set variables — ${{ matrix.environment }}
+        env:
+          GH_TOKEN: ${{ vars.GH_ADMIN_TOKEN }}
+        run: |
+          bash deploy/bootstrap-vars.sh "${{ matrix.environment }}"

@@ -48,6 +48,8 @@ services:
       Bus__IbmMq__UserId: "${IBM_MQ_USER_ID:-app}"
       Bus__IbmMq__Password: "${IBM_MQ_PASSWORD:-}"
       Bus__IbmMq__CaptureSessionCount: "${IBM_MQ_CAPTURE_SESSION_COUNT:-2}"
+      Bus__IbmMq__InjectPoolSize: "${IBM_MQ_INJECT_POOL_SIZE:-4}"
+      Bus__IbmMq__CaptureWaitIntervalMs: "${IBM_MQ_CAPTURE_WAIT_INTERVAL_MS:-5000}"
       Backplane__Provider: "${BACKPLANE_PROVIDER:-Redis}"
       Backplane__ConnectionString: "${REDIS_CONNECTION_STRING:-redis:6379,abortConnect=false}"
       Backplane__Channel: "${BACKPLANE_CHANNEL:-mediator:completions}"
