@@ -21,25 +21,28 @@ public sealed class IbmMqMessageBus : IMessageBus
     private readonly string _injectQueueName;
     private readonly IReadOnlyList<string> _captureQueues;
     private readonly int _captureSessionCount;
+    private readonly int _injectPoolSize;
+    private readonly int _captureWaitIntervalMs;
     private readonly MediatorMetrics _metrics;
     private readonly ILogger<IbmMqMessageBus> _logger;
 
-    private MQQueueManager? _queueManager;
-    private MQQueue? _injectQueue;
-    private readonly SemaphoreSlim _publishLock = new(1, 1);
-    private volatile bool _isConnected;
+    // Each slot owns its own MQQueueManager + MQQueue — never shared across callers.
+    private readonly Channel<MQInjectSlot> _injectPool;
+    private int _activeSlotCount; // Interlocked — drives IsReady
+
+    private readonly List<Thread> _pollThreads = [];
     private readonly CancellationTokenSource _cts = new();
-    private Task? _reconnectTask;
     private int _disposed;
 
     public string InjectDestination => _injectQueueName;
     public IReadOnlyList<string> CaptureDestinations => _captureQueues;
-    public bool IsReady => _isConnected;
+    public bool IsReady => Volatile.Read(ref _activeSlotCount) > 0;
 
     public IbmMqMessageBus(
         string host, int port, string channel, string queueManager,
-        string userId, string password, string injectQueue,
-        IReadOnlyList<string> captureQueues, int captureSessionCount,
+        string userId, string password,
+        string injectQueue, IReadOnlyList<string> captureQueues,
+        int captureSessionCount, int injectPoolSize, int captureWaitIntervalMs,
         MediatorMetrics metrics, ILogger<IbmMqMessageBus> logger)
     {
         _host = host;
@@ -51,69 +54,103 @@ public sealed class IbmMqMessageBus : IMessageBus
         _injectQueueName = injectQueue;
         _captureQueues = captureQueues;
         _captureSessionCount = captureSessionCount;
+        _injectPoolSize = injectPoolSize;
+        _captureWaitIntervalMs = captureWaitIntervalMs;
         _metrics = metrics;
         _logger = logger;
+        _injectPool = Channel.CreateBounded<MQInjectSlot>(injectPoolSize);
     }
 
     public Task InitializeAsync(CancellationToken cancellationToken)
     {
-        Connect(isReconnect: false);
-        _reconnectTask = ReconnectLoopAsync(_cts.Token);
+        for (int i = 0; i < _injectPoolSize; i++)
+        {
+            var slot = TryCreateInjectSlot();
+            if (slot is not null)
+            {
+                _injectPool.Writer.TryWrite(slot);
+                Interlocked.Increment(ref _activeSlotCount);
+            }
+        }
         return Task.CompletedTask;
     }
 
-    private void Connect(bool isReconnect)
+    private MQInjectSlot? TryCreateInjectSlot()
     {
         try
         {
-            var props = new Hashtable
-            {
-                [MQC.TRANSPORT_PROPERTY]   = MQC.TRANSPORT_MQSERIES_MANAGED,
-                [MQC.HOST_NAME_PROPERTY]   = _host,
-                [MQC.PORT_PROPERTY]        = _port,
-                [MQC.CHANNEL_PROPERTY]     = _channel,
-                [MQC.USER_ID_PROPERTY]     = _userId,
-                [MQC.PASSWORD_PROPERTY]    = _password,
-            };
-
-            var qm = new MQQueueManager(_queueManagerName, props);
-            _injectQueue  = qm.AccessQueue(_injectQueueName, MQC.MQOO_OUTPUT | MQC.MQOO_FAIL_IF_QUIESCING);
-            _queueManager = qm;
-            _isConnected  = true;
-
-            if (isReconnect)
-            {
-                _metrics.BusReconnects.Add(1);
-                InfrastructureLog.IbmMqConnectionRecovered(_logger);
-            }
+            var qm = new MQQueueManager(_queueManagerName, BuildProps());
+            var q = qm.AccessQueue(_injectQueueName, MQC.MQOO_OUTPUT | MQC.MQOO_FAIL_IF_QUIESCING);
+            return new MQInjectSlot(qm, q);
         }
         catch (MQException ex)
         {
             InfrastructureLog.IbmMqConnectionFailed(_logger, ex);
+            return null;
         }
     }
 
     public async ValueTask PublishAsync(BusMessage message, CancellationToken cancellationToken = default)
     {
-        await _publishLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        // Borrow an exclusive slot from the pool. Each slot has its own TCP channel so this
+        // Put never contends with any capture-side Get on another connection.
+        var slot = await _injectPool.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+        bool faulted = false;
         try
         {
-            if (_injectQueue is null)
-                throw new InvalidOperationException("IBM MQ inject queue not available — bus is reconnecting");
-
             var body = message.Body.ToArray();
-            var msg = new MQMessage { Format = MQC.MQFMT_STRING };
-            msg.Write(body, 0, body.Length);
+            var mqMsg = new MQMessage { Format = MQC.MQFMT_STRING };
+            mqMsg.Write(body, 0, body.Length);
             var pmo = new MQPutMessageOptions
             {
                 Options = MQC.MQPMO_NO_SYNCPOINT | MQC.MQPMO_FAIL_IF_QUIESCING,
             };
-            _injectQueue.Put(msg, pmo);
+            slot.Queue.Put(mqMsg, pmo);
             InfrastructureLog.IbmMqPublished(_logger, _injectQueueName, body.Length);
+        }
+        catch
+        {
+            faulted = true;
+            throw;
         }
         finally
         {
-            _publishLock.Release();
+            if (faulted)
+            {
+                Interlocked.Decrement(ref _activeSlotCount);
+                _ = Task.Run(() => ReplenishInjectSlot(slot), CancellationToken.None);
+            }
+            else
+            {
+                _injectPool.Writer.TryWrite(slot);
+            }
+        }
+    }
+
+    private void ReplenishInjectSlot(MQInjectSlot broken)
+    {
+        try { broken.Queue.Close(); } catch { }
+        try { broken.Qm.Disconnect(); } catch { }
+
+        while (!_cts.Token.IsCancellationRequested)
+        {
+            Thread.Sleep(2_000);
+            var slot = TryCreateInjectSlot();
+            if (slot is null) continue;
+
+            if (_injectPool.Writer.TryWrite(slot))
+            {
+                Interlocked.Increment(ref _activeSlotCount);
+                _metrics.BusReconnects.Add(1);
+                InfrastructureLog.IbmMqConnectionRecovered(_logger);
+            }
+            else
+            {
+                // Pool was completed during disposal — discard the fresh slot cleanly.
+                try { slot.Queue.Close(); } catch { }
+                try { slot.Qm.Disconnect(); } catch { }
+            }
+            return;
         }
     }
 
@@ -130,12 +167,23 @@ public sealed class IbmMqMessageBus : IMessageBus
                 AllowSynchronousContinuations = false,
             });
 
-        var total = _captureQueues.Count * _captureSessionCount;
-        var polls = new List<Task>(total);
+        int total = _captureQueues.Count * _captureSessionCount;
 
         foreach (var q in _captureQueues)
+        {
             for (int i = 0; i < _captureSessionCount; i++)
-                polls.Add(Task.Run(() => PollAsync(q, relay.Writer, cancellationToken), cancellationToken));
+            {
+                var queueName = q;
+                var sessionIndex = i;
+                var t = new Thread(() => PollSync(queueName, relay.Writer, cancellationToken))
+                {
+                    IsBackground = true,
+                    Name = $"mq-poll-{queueName}-{sessionIndex}",
+                };
+                _pollThreads.Add(t);
+                t.Start();
+            }
+        }
 
         InfrastructureLog.IbmMqConsumersStarted(_logger, total, string.Join(", ", _captureQueues));
 
@@ -149,37 +197,31 @@ public sealed class IbmMqMessageBus : IMessageBus
         finally
         {
             relay.Writer.TryComplete();
-            try { await Task.WhenAll(polls).ConfigureAwait(false); } catch { }
         }
     }
 
-    private async Task PollAsync(string queueName, ChannelWriter<ReadOnlyMemory<byte>> writer, CancellationToken ct)
+    // Runs on a dedicated OS thread (IsBackground=true). Each invocation owns its own
+    // MQQueueManager and TCP channel, so its blocking Get never contends with inject or other sessions.
+    private void PollSync(string queueName, ChannelWriter<ReadOnlyMemory<byte>> writer, CancellationToken ct)
     {
-        // MQGMO_CONVERT instructs the queue manager to convert the message to the CCSID we request
-        // (1208 = UTF-8) before delivering it over the wire. This handles EBCDIC (CCSID 37/1047)
-        // and any other encoding the sender uses, server-side, without needing .NET encoding providers.
         var gmo = new MQGetMessageOptions
         {
             Options      = MQC.MQGMO_WAIT | MQC.MQGMO_FAIL_IF_QUIESCING | MQC.MQGMO_NO_SYNCPOINT | MQC.MQGMO_CONVERT,
-            WaitInterval = 2_000,
+            WaitInterval = _captureWaitIntervalMs,
         };
 
         while (!ct.IsCancellationRequested)
         {
-            while ((_queueManager is null || !_isConnected) && !ct.IsCancellationRequested)
-                await Task.Delay(1_000, ct).ConfigureAwait(false);
-
-            if (ct.IsCancellationRequested) return;
-
+            MQQueueManager? qm = null;
             MQQueue? queue = null;
             try
             {
-                queue = _queueManager!.AccessQueue(queueName, MQC.MQOO_INPUT_SHARED | MQC.MQOO_FAIL_IF_QUIESCING);
+                qm    = new MQQueueManager(_queueManagerName, BuildProps());
+                queue = qm.AccessQueue(queueName, MQC.MQOO_INPUT_SHARED | MQC.MQOO_FAIL_IF_QUIESCING);
                 InfrastructureLog.IbmMqPollSessionStarted(_logger, queueName);
 
-                while (!ct.IsCancellationRequested && _isConnected)
+                while (!ct.IsCancellationRequested)
                 {
-                    // CharacterSet = 1208 (UTF-8): with MQGMO_CONVERT the QM converts to this before delivery.
                     var msg = new MQMessage { CharacterSet = 1208 };
                     try
                     {
@@ -210,65 +252,49 @@ public sealed class IbmMqMessageBus : IMessageBus
             catch (OperationCanceledException) { return; }
             catch (MQException) when (!ct.IsCancellationRequested)
             {
-                _isConnected = false;
                 InfrastructureLog.IbmMqPollSessionLost(_logger, queueName);
-                await Task.Delay(2_000, ct).ConfigureAwait(false);
+                Thread.Sleep(2_000);
             }
             finally
             {
                 try { queue?.Close(); } catch { }
+                try { qm?.Disconnect(); } catch { }
             }
         }
     }
 
-    private async Task ReconnectLoopAsync(CancellationToken ct)
+    private Hashtable BuildProps() => new()
     {
-        while (!ct.IsCancellationRequested)
-        {
-            try { await Task.Delay(5_000, ct).ConfigureAwait(false); }
-            catch (OperationCanceledException) { return; }
-
-            if (_isConnected) continue;
-
-            if (_queueManager is not null)
-            {
-                // Try to recover the existing queue manager before giving up.
-                try
-                {
-                    try { _injectQueue?.Close(); } catch { }
-                    _injectQueue  = _queueManager.AccessQueue(_injectQueueName, MQC.MQOO_OUTPUT | MQC.MQOO_FAIL_IF_QUIESCING);
-                    _isConnected  = true;
-                    _metrics.BusReconnects.Add(1);
-                    InfrastructureLog.IbmMqConnectionRecovered(_logger);
-                    continue;
-                }
-                catch
-                {
-                    // Queue manager is permanently dead — discard and create a fresh connection.
-                    try { _injectQueue?.Close(); } catch { }
-                    try { _queueManager.Disconnect(); } catch { }
-                    _injectQueue  = null;
-                    _queueManager = null;
-                }
-            }
-
-            Connect(isReconnect: true);
-        }
-    }
+        [MQC.TRANSPORT_PROPERTY] = MQC.TRANSPORT_MQSERIES_MANAGED,
+        [MQC.HOST_NAME_PROPERTY] = _host,
+        [MQC.PORT_PROPERTY]      = _port,
+        [MQC.CHANNEL_PROPERTY]   = _channel,
+        [MQC.USER_ID_PROPERTY]   = _userId,
+        [MQC.PASSWORD_PROPERTY]  = _password,
+    };
 
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
-        _isConnected = false;
+        // Stops ReplenishInjectSlot background tasks.
         await _cts.CancelAsync().ConfigureAwait(false);
-        _publishLock.Dispose();
 
-        if (_reconnectTask is not null)
-            try { await _reconnectTask.ConfigureAwait(false); } catch { }
+        // Poll threads use the cancellationToken from StartCaptureConsumerAsync (host shutdown token),
+        // which is cancelled before IAsyncDisposable singletons are disposed. Join with a timeout
+        // that covers the maximum WaitInterval so threads can exit their in-progress Get call.
+        foreach (var t in _pollThreads)
+            t.Join(TimeSpan.FromMilliseconds(_captureWaitIntervalMs + 5_000));
 
-        try { _injectQueue?.Close(); } catch { }
-        try { _queueManager?.Disconnect(); } catch { }
+        _injectPool.Writer.TryComplete();
+        while (_injectPool.Reader.TryRead(out var slot))
+        {
+            try { slot.Queue.Close(); } catch { }
+            try { slot.Qm.Disconnect(); } catch { }
+        }
+
         _cts.Dispose();
     }
+
+    private sealed record MQInjectSlot(MQQueueManager Qm, MQQueue Queue);
 }

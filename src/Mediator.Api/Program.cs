@@ -72,7 +72,7 @@ if (injectProvider == BusProvider.IbmMq || captureProvider == BusProvider.IbmMq)
             ibmOpts.Host, ibmOpts.Port, ibmOpts.Channel, ibmOpts.QueueManager,
             ibmOpts.UserId, ibmOpts.Password,
             busOpts.InjectQueue, busOpts.ParsedCaptureQueues,
-            ibmOpts.CaptureSessionCount,
+            ibmOpts.CaptureSessionCount, ibmOpts.InjectPoolSize, ibmOpts.CaptureWaitIntervalMs,
             sp.GetRequiredService<MediatorMetrics>(),
             sp.GetRequiredService<ILogger<IbmMqMessageBus>>()));
     builder.Services.AddHostedService<IbmMqBusInitializer>();

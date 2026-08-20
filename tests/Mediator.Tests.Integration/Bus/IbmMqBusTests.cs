@@ -40,7 +40,8 @@ public sealed class IbmMqBusTests : IAsyncLifetime
         _bus = new IbmMqMessageBus(
             DefaultHost, DefaultPort, DefaultChannel, DefaultQueueManager,
             DefaultUserId, DefaultPassword,
-            InjectQueue, [CaptureQueue], captureSessionCount: 2,
+            InjectQueue, [CaptureQueue],
+            captureSessionCount: 2, injectPoolSize: 2, captureWaitIntervalMs: 2_000,
             _metrics, NullLogger<IbmMqMessageBus>.Instance);
         await _bus.InitializeAsync(CancellationToken.None).ConfigureAwait(false);
 

@@ -17,4 +17,8 @@ public sealed class IbmMqOptions
     public string Password { get; set; } = string.Empty;
 
     public int CaptureSessionCount { get; set; } = 2;
+
+    public int InjectPoolSize { get; set; } = 4;
+
+    public int CaptureWaitIntervalMs { get; set; } = 5_000;
 }
