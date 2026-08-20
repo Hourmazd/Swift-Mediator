@@ -12,15 +12,22 @@ VARS_FILE="deploy/github-vars/${ENV}.env"
 
 echo "Setting GitHub variables for '$ENV' on $REPO"
 count=0
+skipped=0
 while IFS= read -r line; do
+  # strip CRLF and skip blank/comment lines
+  line="${line%$'\r'}"
   [[ -z "$line" || "$line" =~ ^[[:space:]]*# ]] && continue
   key="${line%%=*}"
   value="${line#*=}"
-  key="${key%$'\r'}"
-  value="${value%$'\r'}"
   [[ -z "$key" ]] && continue
+  # skip empty values — GitHub Variables API rejects them
+  if [[ -z "$value" ]]; then
+    echo "  skip $key (empty)"
+    (( skipped++ )) || true
+    continue
+  fi
   gh variable set "$key" --body "$value" --env "$ENV" --repo "$REPO"
   echo "  set $key"
   (( count++ )) || true
 done < "$VARS_FILE"
-echo "Done — $count variable(s) set."
+echo "Done — $count variable(s) set, $skipped skipped (empty)."
