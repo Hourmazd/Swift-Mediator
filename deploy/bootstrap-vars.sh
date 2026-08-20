@@ -16,6 +16,8 @@ while IFS= read -r line; do
   [[ -z "$line" || "$line" =~ ^[[:space:]]*# ]] && continue
   key="${line%%=*}"
   value="${line#*=}"
+  key="${key%$'\r'}"
+  value="${value%$'\r'}"
   [[ -z "$key" ]] && continue
   gh variable set "$key" --body "$value" --env "$ENV" --repo "$REPO"
   echo "  set $key"
