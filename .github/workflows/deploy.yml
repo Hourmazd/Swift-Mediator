@@ -102,7 +102,7 @@ jobs:
 
       - name: Sync deploy files
         run: |
-          ssh "$VM_USER@$VM_HOST" "mkdir -p $DEPLOY_DIR"
+          ssh "$VM_USER@$VM_HOST" "sudo mkdir -p $DEPLOY_DIR && sudo chown $VM_USER $DEPLOY_DIR"
           rsync -az --delete deploy/ "$VM_USER@$VM_HOST:$DEPLOY_DIR/"
 
       - name: Write configuration
