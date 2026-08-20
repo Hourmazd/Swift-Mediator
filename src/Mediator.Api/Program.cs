@@ -43,6 +43,11 @@ builder.Services.AddOptions<MediatorOptions>()
 builder.Services.AddOptions<BackplaneOptions>()
     .BindConfiguration(BackplaneOptions.Section);
 
+builder.Services.AddOptions<BusOptions>()
+    .BindConfiguration(BusOptions.Section)
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+
 builder.Services.AddSingleton<IRequestReplyCorrelator, RequestReplyCorrelator>();
 builder.Services.AddSingleton<MediatorMetrics>();
 builder.Services.AddOptions<InfluxDbOptions>()
@@ -60,7 +65,10 @@ if (injectProvider == BusProvider.RabbitMq || captureProvider == BusProvider.Rab
 {
     builder.Services.AddSingleton(sp =>
         new RabbitMqMessageBus(
-            busOpts.ConnectionString, busOpts.InjectQueue, busOpts.ParsedCaptureQueues,
+            busOpts.ConnectionString,
+            busOpts.InjectQueueFor(MessageFormat.Mt),
+            busOpts.InjectQueueFor(MessageFormat.Mx),
+            busOpts.ParsedCaptureQueues,
             sp.GetRequiredService<MediatorMetrics>(),
             sp.GetRequiredService<ILogger<RabbitMqMessageBus>>()));
     builder.Services.AddHostedService<RabbitMqBusInitializer>();
@@ -71,7 +79,9 @@ if (injectProvider == BusProvider.IbmMq || captureProvider == BusProvider.IbmMq)
         new IbmMqMessageBus(
             ibmOpts.Host, ibmOpts.Port, ibmOpts.Channel, ibmOpts.QueueManager,
             ibmOpts.UserId, ibmOpts.Password,
-            busOpts.InjectQueue, busOpts.ParsedCaptureQueues,
+            busOpts.InjectQueueFor(MessageFormat.Mt),
+            busOpts.InjectQueueFor(MessageFormat.Mx),
+            busOpts.ParsedCaptureQueues,
             ibmOpts.CaptureSessionCount, ibmOpts.InjectPoolSize, ibmOpts.CaptureWaitIntervalMs,
             sp.GetRequiredService<MediatorMetrics>(),
             sp.GetRequiredService<ILogger<IbmMqMessageBus>>()));

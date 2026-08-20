@@ -16,7 +16,7 @@ public sealed partial class KafkaInjectBus : IInjectBus
     private volatile bool _isReady;
     private int _disposed;
 
-    public string InjectDestination => _topic;
+    public IReadOnlyList<string> InjectDestinations => [_topic];
     public bool IsReady => _isReady;
 
     public KafkaInjectBus(

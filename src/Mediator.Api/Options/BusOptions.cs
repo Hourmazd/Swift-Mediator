@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Mediator.Core.Domain;
 
 namespace Mediator.Api.Options;
 
@@ -17,7 +18,20 @@ public sealed class BusOptions
 
     public string ConnectionString { get; set; } = "amqp://guest:guest@localhost:5672";
 
+    [Required]
     public string InjectQueue { get; set; } = "mediator.inject";
+
+    // Optional per-format overrides. Falls back to InjectQueue when not set,
+    // preserving backward-compatible single-queue behaviour.
+    public string MtInjectQueue { get; set; } = string.Empty;
+    public string MxInjectQueue { get; set; } = string.Empty;
+
+    public string InjectQueueFor(MessageFormat format) => format switch
+    {
+        MessageFormat.Mt when !string.IsNullOrEmpty(MtInjectQueue) => MtInjectQueue,
+        MessageFormat.Mx when !string.IsNullOrEmpty(MxInjectQueue) => MxInjectQueue,
+        _ => InjectQueue,
+    };
 
     public string CaptureQueue { get; set; } = "mediator.capture";
 

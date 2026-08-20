@@ -14,7 +14,7 @@ public sealed class InMemoryMessageBus : IMessageBus
     private readonly MtCorrelationKeyExtractor _mtExtractor = new("121");
     private readonly MxCorrelationKeyExtractor _mxExtractor = new("UETR");
 
-    public string InjectDestination => "memory://inject";
+    public IReadOnlyList<string> InjectDestinations => ["memory://inject"];
 
     public IReadOnlyList<string> CaptureDestinations => ["memory://capture"];
 

@@ -7,6 +7,8 @@ metadata:
 data:
   Bus__Provider: "RabbitMq"
   Bus__InjectQueue: "mediator.inject"
+  Bus__MtInjectQueue: ""          # Optional; falls back to Bus__InjectQueue
+  Bus__MxInjectQueue: ""          # Optional; falls back to Bus__InjectQueue
   Bus__CaptureQueue: "mediator.capture"
   Backplane__Provider: "Redis"
   Backplane__Channel: "mediator:completions"

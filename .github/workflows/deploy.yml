@@ -121,6 +121,8 @@ jobs:
           BUS_CAPTURE_PROVIDER=${{ vars.BUS_CAPTURE_PROVIDER || '' }}
           MQ_CONNECTION_STRING=${{ secrets.MQ_CONNECTION_STRING }}
           INJECT_QUEUE=${{ vars.INJECT_QUEUE || 'mediator.inject' }}
+          MT_INJECT_QUEUE=${{ vars.MT_INJECT_QUEUE || '' }}
+          MX_INJECT_QUEUE=${{ vars.MX_INJECT_QUEUE || '' }}
           CAPTURE_QUEUE=${{ vars.CAPTURE_QUEUE || 'mediator.capture' }}
           KAFKA_BOOTSTRAP_SERVERS=${{ vars.KAFKA_BOOTSTRAP_SERVERS || 'localhost:9092' }}
           KAFKA_INJECT_TOPIC=${{ vars.KAFKA_INJECT_TOPIC || 'mediator.inject' }}

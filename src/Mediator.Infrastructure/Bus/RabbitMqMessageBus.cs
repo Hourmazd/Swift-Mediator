@@ -12,7 +12,8 @@ namespace Mediator.Infrastructure.Bus;
 public sealed class RabbitMqMessageBus : IMessageBus
 {
     private readonly string _connectionString;
-    private readonly string _injectQueue;
+    private readonly string _mtInjectQueue;
+    private readonly string _mxInjectQueue;
     private readonly IReadOnlyList<string> _captureQueues;
     private readonly MediatorMetrics _metrics;
     private readonly ILogger<RabbitMqMessageBus> _logger;
@@ -22,19 +23,25 @@ public sealed class RabbitMqMessageBus : IMessageBus
     private IChannel? _publishChannel;
     private volatile bool _isConnected;
 
-    public string InjectDestination => _injectQueue;
+    public IReadOnlyList<string> InjectDestinations =>
+        _mtInjectQueue == _mxInjectQueue
+            ? [_mtInjectQueue]
+            : [_mtInjectQueue, _mxInjectQueue];
+
     public IReadOnlyList<string> CaptureDestinations => _captureQueues;
     public bool IsReady => _isConnected;
 
     public RabbitMqMessageBus(
         string connectionString,
-        string injectQueue,
+        string mtInjectQueue,
+        string mxInjectQueue,
         IReadOnlyList<string> captureQueues,
         MediatorMetrics metrics,
         ILogger<RabbitMqMessageBus> logger)
     {
         _connectionString = connectionString;
-        _injectQueue = injectQueue;
+        _mtInjectQueue = mtInjectQueue;
+        _mxInjectQueue = mxInjectQueue;
         _captureQueues = captureQueues;
         _metrics = metrics;
         _logger = logger;
@@ -74,9 +81,15 @@ public sealed class RabbitMqMessageBus : IMessageBus
             cancellationToken).ConfigureAwait(false);
 
         await _publishChannel.QueueDeclareAsync(
-            _injectQueue, durable: true, exclusive: false, autoDelete: false,
+            _mtInjectQueue, durable: true, exclusive: false, autoDelete: false,
             arguments: null, noWait: false, passive: false,
             cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        if (_mxInjectQueue != _mtInjectQueue)
+            await _publishChannel.QueueDeclareAsync(
+                _mxInjectQueue, durable: true, exclusive: false, autoDelete: false,
+                arguments: null, noWait: false, passive: false,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
 
         foreach (var q in _captureQueues)
         {
@@ -92,9 +105,10 @@ public sealed class RabbitMqMessageBus : IMessageBus
         await _publishLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            var routingKey = message.Format == MessageFormat.Mt ? _mtInjectQueue : _mxInjectQueue;
             await _publishChannel!.BasicPublishAsync(
                 exchange: string.Empty,
-                routingKey: _injectQueue,
+                routingKey: routingKey,
                 mandatory: false,
                 basicProperties: new BasicProperties { DeliveryMode = DeliveryModes.Persistent },
                 body: message.Body,

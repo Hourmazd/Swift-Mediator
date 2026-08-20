@@ -18,7 +18,8 @@ public sealed class IbmMqMessageBus : IMessageBus
     private readonly string _queueManagerName;
     private readonly string _userId;
     private readonly string _password;
-    private readonly string _injectQueueName;
+    private readonly string _mtInjectQueueName;
+    private readonly string _mxInjectQueueName;
     private readonly IReadOnlyList<string> _captureQueues;
     private readonly int _captureSessionCount;
     private readonly int _injectPoolSize;
@@ -26,22 +27,35 @@ public sealed class IbmMqMessageBus : IMessageBus
     private readonly MediatorMetrics _metrics;
     private readonly ILogger<IbmMqMessageBus> _logger;
 
-    // Each slot owns its own MQQueueManager + MQQueue — never shared across callers.
-    private readonly Channel<MQInjectSlot> _injectPool;
-    private int _activeSlotCount; // Interlocked — drives IsReady
+    // When both inject queues are the same string we use a single pool to avoid doubling
+    // connections. When they differ we maintain two independent pools, one per format.
+    private readonly bool _sharedInjectQueue;
+    private readonly Channel<MQInjectSlot> _mtInjectPool;
+    private readonly Channel<MQInjectSlot> _mxInjectPool;
+    private int _activeMtSlotCount; // Interlocked
+    private int _activeMxSlotCount; // Interlocked (unused when _sharedInjectQueue)
 
     private readonly List<Thread> _pollThreads = [];
     private readonly CancellationTokenSource _cts = new();
     private int _disposed;
 
-    public string InjectDestination => _injectQueueName;
+    public IReadOnlyList<string> InjectDestinations =>
+        _mtInjectQueueName == _mxInjectQueueName
+            ? [_mtInjectQueueName]
+            : [_mtInjectQueueName, _mxInjectQueueName];
+
     public IReadOnlyList<string> CaptureDestinations => _captureQueues;
-    public bool IsReady => Volatile.Read(ref _activeSlotCount) > 0;
+
+    public bool IsReady =>
+        _sharedInjectQueue
+            ? Volatile.Read(ref _activeMtSlotCount) > 0
+            : Volatile.Read(ref _activeMtSlotCount) > 0 && Volatile.Read(ref _activeMxSlotCount) > 0;
 
     public IbmMqMessageBus(
         string host, int port, string channel, string queueManager,
         string userId, string password,
-        string injectQueue, IReadOnlyList<string> captureQueues,
+        string mtInjectQueue, string mxInjectQueue,
+        IReadOnlyList<string> captureQueues,
         int captureSessionCount, int injectPoolSize, int captureWaitIntervalMs,
         MediatorMetrics metrics, ILogger<IbmMqMessageBus> logger)
     {
@@ -51,36 +65,49 @@ public sealed class IbmMqMessageBus : IMessageBus
         _queueManagerName = queueManager;
         _userId = userId;
         _password = password;
-        _injectQueueName = injectQueue;
+        _mtInjectQueueName = mtInjectQueue;
+        _mxInjectQueueName = mxInjectQueue;
         _captureQueues = captureQueues;
         _captureSessionCount = captureSessionCount;
         _injectPoolSize = injectPoolSize;
         _captureWaitIntervalMs = captureWaitIntervalMs;
         _metrics = metrics;
         _logger = logger;
-        _injectPool = Channel.CreateBounded<MQInjectSlot>(injectPoolSize);
+        _sharedInjectQueue = mtInjectQueue == mxInjectQueue;
+        _mtInjectPool = Channel.CreateBounded<MQInjectSlot>(injectPoolSize);
+        _mxInjectPool = Channel.CreateBounded<MQInjectSlot>(injectPoolSize);
     }
 
     public Task InitializeAsync(CancellationToken cancellationToken)
     {
         for (int i = 0; i < _injectPoolSize; i++)
         {
-            var slot = TryCreateInjectSlot();
-            if (slot is not null)
+            var mtSlot = TryCreateInjectSlot(_mtInjectQueueName);
+            if (mtSlot is not null)
             {
-                _injectPool.Writer.TryWrite(slot);
-                Interlocked.Increment(ref _activeSlotCount);
+                _mtInjectPool.Writer.TryWrite(mtSlot);
+                Interlocked.Increment(ref _activeMtSlotCount);
+            }
+
+            if (!_sharedInjectQueue)
+            {
+                var mxSlot = TryCreateInjectSlot(_mxInjectQueueName);
+                if (mxSlot is not null)
+                {
+                    _mxInjectPool.Writer.TryWrite(mxSlot);
+                    Interlocked.Increment(ref _activeMxSlotCount);
+                }
             }
         }
         return Task.CompletedTask;
     }
 
-    private MQInjectSlot? TryCreateInjectSlot()
+    private MQInjectSlot? TryCreateInjectSlot(string queueName)
     {
         try
         {
             var qm = new MQQueueManager(_queueManagerName, BuildProps());
-            var q = qm.AccessQueue(_injectQueueName, MQC.MQOO_OUTPUT | MQC.MQOO_FAIL_IF_QUIESCING);
+            var q = qm.AccessQueue(queueName, MQC.MQOO_OUTPUT | MQC.MQOO_FAIL_IF_QUIESCING);
             return new MQInjectSlot(qm, q);
         }
         catch (MQException ex)
@@ -92,9 +119,13 @@ public sealed class IbmMqMessageBus : IMessageBus
 
     public async ValueTask PublishAsync(BusMessage message, CancellationToken cancellationToken = default)
     {
-        // Borrow an exclusive slot from the pool. Each slot has its own TCP channel so this
-        // Put never contends with any capture-side Get on another connection.
-        var slot = await _injectPool.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+        var isMt = _sharedInjectQueue || message.Format == MessageFormat.Mt;
+        var pool = isMt ? _mtInjectPool : _mxInjectPool;
+        var queueName = isMt ? _mtInjectQueueName : _mxInjectQueueName;
+
+        // Borrow an exclusive slot from the format-specific pool. Each slot has its own TCP
+        // channel so this Put never contends with any capture-side Get or the other pool.
+        var slot = await pool.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
         bool faulted = false;
         try
         {
@@ -106,7 +137,7 @@ public sealed class IbmMqMessageBus : IMessageBus
                 Options = MQC.MQPMO_NO_SYNCPOINT | MQC.MQPMO_FAIL_IF_QUIESCING,
             };
             slot.Queue.Put(mqMsg, pmo);
-            InfrastructureLog.IbmMqPublished(_logger, _injectQueueName, body.Length);
+            InfrastructureLog.IbmMqPublished(_logger, queueName, body.Length);
         }
         catch
         {
@@ -117,17 +148,25 @@ public sealed class IbmMqMessageBus : IMessageBus
         {
             if (faulted)
             {
-                Interlocked.Decrement(ref _activeSlotCount);
-                _ = Task.Run(() => ReplenishInjectSlot(slot), CancellationToken.None);
+                if (isMt)
+                {
+                    Interlocked.Decrement(ref _activeMtSlotCount);
+                    _ = Task.Run(() => ReplenishMtInjectSlot(slot), CancellationToken.None);
+                }
+                else
+                {
+                    Interlocked.Decrement(ref _activeMxSlotCount);
+                    _ = Task.Run(() => ReplenishMxInjectSlot(slot), CancellationToken.None);
+                }
             }
             else
             {
-                _injectPool.Writer.TryWrite(slot);
+                pool.Writer.TryWrite(slot);
             }
         }
     }
 
-    private void ReplenishInjectSlot(MQInjectSlot broken)
+    private void ReplenishMtInjectSlot(MQInjectSlot broken)
     {
         try { broken.Queue.Close(); } catch { }
         try { broken.Qm.Disconnect(); } catch { }
@@ -135,18 +174,43 @@ public sealed class IbmMqMessageBus : IMessageBus
         while (!_cts.Token.IsCancellationRequested)
         {
             Thread.Sleep(2_000);
-            var slot = TryCreateInjectSlot();
+            var slot = TryCreateInjectSlot(_mtInjectQueueName);
             if (slot is null) continue;
 
-            if (_injectPool.Writer.TryWrite(slot))
+            if (_mtInjectPool.Writer.TryWrite(slot))
             {
-                Interlocked.Increment(ref _activeSlotCount);
+                Interlocked.Increment(ref _activeMtSlotCount);
                 _metrics.BusReconnects.Add(1);
                 InfrastructureLog.IbmMqConnectionRecovered(_logger);
             }
             else
             {
-                // Pool was completed during disposal — discard the fresh slot cleanly.
+                try { slot.Queue.Close(); } catch { }
+                try { slot.Qm.Disconnect(); } catch { }
+            }
+            return;
+        }
+    }
+
+    private void ReplenishMxInjectSlot(MQInjectSlot broken)
+    {
+        try { broken.Queue.Close(); } catch { }
+        try { broken.Qm.Disconnect(); } catch { }
+
+        while (!_cts.Token.IsCancellationRequested)
+        {
+            Thread.Sleep(2_000);
+            var slot = TryCreateInjectSlot(_mxInjectQueueName);
+            if (slot is null) continue;
+
+            if (_mxInjectPool.Writer.TryWrite(slot))
+            {
+                Interlocked.Increment(ref _activeMxSlotCount);
+                _metrics.BusReconnects.Add(1);
+                InfrastructureLog.IbmMqConnectionRecovered(_logger);
+            }
+            else
+            {
                 try { slot.Queue.Close(); } catch { }
                 try { slot.Qm.Disconnect(); } catch { }
             }
@@ -277,17 +341,20 @@ public sealed class IbmMqMessageBus : IMessageBus
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
-        // Stops ReplenishInjectSlot background tasks.
         await _cts.CancelAsync().ConfigureAwait(false);
 
-        // Poll threads use the cancellationToken from StartCaptureConsumerAsync (host shutdown token),
-        // which is cancelled before IAsyncDisposable singletons are disposed. Join with a timeout
-        // that covers the maximum WaitInterval so threads can exit their in-progress Get call.
         foreach (var t in _pollThreads)
             t.Join(TimeSpan.FromMilliseconds(_captureWaitIntervalMs + 5_000));
 
-        _injectPool.Writer.TryComplete();
-        while (_injectPool.Reader.TryRead(out var slot))
+        _mtInjectPool.Writer.TryComplete();
+        while (_mtInjectPool.Reader.TryRead(out var slot))
+        {
+            try { slot.Queue.Close(); } catch { }
+            try { slot.Qm.Disconnect(); } catch { }
+        }
+
+        _mxInjectPool.Writer.TryComplete();
+        while (_mxInjectPool.Reader.TryRead(out var slot))
         {
             try { slot.Queue.Close(); } catch { }
             try { slot.Qm.Disconnect(); } catch { }

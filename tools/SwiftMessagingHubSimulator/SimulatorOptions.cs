@@ -12,6 +12,22 @@ public sealed class SimulatorOptions : IValidatableObject
     [Required]
     public string InjectQueue { get; set; } = "mediator.inject";
 
+    public string MtInjectQueue { get; set; } = string.Empty;
+    public string MxInjectQueue { get; set; } = string.Empty;
+
+    public IReadOnlyList<string> DistinctInjectQueues
+    {
+        get
+        {
+            var queues = new List<string> { InjectQueue };
+            if (!string.IsNullOrEmpty(MtInjectQueue) && !queues.Contains(MtInjectQueue))
+                queues.Add(MtInjectQueue);
+            if (!string.IsNullOrEmpty(MxInjectQueue) && !queues.Contains(MxInjectQueue))
+                queues.Add(MxInjectQueue);
+            return queues;
+        }
+    }
+
     [Required]
     public string CaptureQueue { get; set; } = "mediator.capture";
 

@@ -32,6 +32,8 @@ services:
       Bus__CaptureProvider: "${BUS_CAPTURE_PROVIDER:-}"
       Bus__ConnectionString: "${MQ_CONNECTION_STRING:-amqp://guest:guest@rabbitmq:5672}"
       Bus__InjectQueue: "${INJECT_QUEUE:-mediator.inject}"
+      Bus__MtInjectQueue: "${MT_INJECT_QUEUE:-}"
+      Bus__MxInjectQueue: "${MX_INJECT_QUEUE:-}"
       Bus__CaptureQueue: "${CAPTURE_QUEUE:-mediator.capture}"
       Bus__Kafka__BootstrapServers: "${KAFKA_BOOTSTRAP_SERVERS:-localhost:9092}"
       Bus__Kafka__InjectTopic: "${KAFKA_INJECT_TOPIC:-mediator.inject}"
@@ -116,6 +118,8 @@ services:
     environment:
       Simulator__ConnectionString: "${MQ_CONNECTION_STRING:-amqp://guest:guest@rabbitmq:5672}"
       Simulator__InjectQueue: "${INJECT_QUEUE:-mediator.inject}"
+      Simulator__MtInjectQueue: "${MT_INJECT_QUEUE:-}"
+      Simulator__MxInjectQueue: "${MX_INJECT_QUEUE:-}"
       Simulator__CaptureQueue: "${CAPTURE_QUEUE:-mediator.capture}"
       Simulator__ConsumerCount: "${SIMULATOR_CONSUMER_COUNT:-32}"
       Simulator__MinLatencyMs: "${SIMULATOR_MIN_LATENCY_MS:-0}"

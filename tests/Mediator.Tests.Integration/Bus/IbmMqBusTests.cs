@@ -40,7 +40,7 @@ public sealed class IbmMqBusTests : IAsyncLifetime
         _bus = new IbmMqMessageBus(
             DefaultHost, DefaultPort, DefaultChannel, DefaultQueueManager,
             DefaultUserId, DefaultPassword,
-            InjectQueue, [CaptureQueue],
+            InjectQueue, InjectQueue, [CaptureQueue],
             captureSessionCount: 2, injectPoolSize: 2, captureWaitIntervalMs: 2_000,
             _metrics, NullLogger<IbmMqMessageBus>.Instance);
         await _bus.InitializeAsync(CancellationToken.None).ConfigureAwait(false);
@@ -129,6 +129,66 @@ public sealed class IbmMqBusTests : IAsyncLifetime
         catch (OperationCanceledException) { }
 
         Encoding.UTF8.GetString(msg.Body.Span).Should().Contain(uetr);
+    }
+
+    [Fact]
+    public async Task PublishAsync_RoutesToFormatSpecificQueues_WhenDistinctQueuesConfigured()
+    {
+        if (!_available) return;
+
+        const string MxInjectQueue = "DEV.QUEUE.3";
+
+        await using var bus = new IbmMqMessageBus(
+            DefaultHost, DefaultPort, DefaultChannel, DefaultQueueManager,
+            DefaultUserId, DefaultPassword,
+            InjectQueue, MxInjectQueue, [CaptureQueue],
+            captureSessionCount: 1, injectPoolSize: 1, captureWaitIntervalMs: 2_000,
+            _metrics!, NullLogger<IbmMqMessageBus>.Instance);
+        await bus.InitializeAsync(CancellationToken.None);
+
+        DrainQueue(_verifySession!, InjectQueue);
+        DrainQueue(_verifySession!, MxInjectQueue);
+
+        var mtUetr = Guid.NewGuid().ToString("D").ToLowerInvariant();
+        await bus.PublishAsync(
+            new BusMessage(Encoding.UTF8.GetBytes($"{{3:{{121:{mtUetr}}}}}{{4:\n-}}"), MessageFormat.Mt));
+
+        var mxUetr = Guid.NewGuid().ToString("D").ToLowerInvariant();
+        await bus.PublishAsync(
+            new BusMessage(Encoding.UTF8.GetBytes(BuildMxReply(mxUetr)), MessageFormat.Mx));
+
+        var mtReceived = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var mtConsumer = _verifySession!.CreateConsumer(_verifySession.CreateQueue(InjectQueue));
+        mtConsumer.MessageListener = new MessageListener(msg =>
+        {
+            if (msg is not IBytesMessage bm) return;
+            var data = new byte[(int)bm.BodyLength];
+            bm.ReadBytes(data);
+            if (Encoding.UTF8.GetString(data).Contains(mtUetr, StringComparison.Ordinal))
+                mtReceived.TrySetResult(data);
+        });
+        using var mtCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var mtBody = await mtReceived.Task.WaitAsync(mtCts.Token);
+        mtConsumer.Close();
+
+        var mxReceived = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var mxConsumer = _verifySession.CreateConsumer(_verifySession.CreateQueue(MxInjectQueue));
+        mxConsumer.MessageListener = new MessageListener(msg =>
+        {
+            if (msg is not IBytesMessage bm) return;
+            var data = new byte[(int)bm.BodyLength];
+            bm.ReadBytes(data);
+            if (Encoding.UTF8.GetString(data).Contains(mxUetr, StringComparison.Ordinal))
+                mxReceived.TrySetResult(data);
+        });
+        using var mxCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var mxBody = await mxReceived.Task.WaitAsync(mxCts.Token);
+        mxConsumer.Close();
+
+        DrainQueue(_verifySession, MxInjectQueue);
+
+        Encoding.UTF8.GetString(mtBody).Should().Contain(mtUetr, "MT message must route to MT queue");
+        Encoding.UTF8.GetString(mxBody).Should().Contain(mxUetr, "MX message must route to MX queue");
     }
 
     private static IConnection CreateRawConnection()

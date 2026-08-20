@@ -28,8 +28,10 @@ public sealed class SimulatorWorker : BackgroundService
     {
         try
         {
+            var injectQueues = _options.DistinctInjectQueues;
+            var injectQueuesDisplay = string.Join(", ", injectQueues);
             SimulatorLog.Connecting(_logger,
-                _options.ConnectionString, _options.InjectQueue, _options.CaptureQueue);
+                _options.ConnectionString, injectQueuesDisplay, _options.CaptureQueue);
 
             var factory = new ConnectionFactory
             {
@@ -54,15 +56,15 @@ public sealed class SimulatorWorker : BackgroundService
                 return Task.CompletedTask;
             };
 
-            await DeclareQueuesAsync(connection, stoppingToken).ConfigureAwait(false);
+            await DeclareQueuesAsync(connection, injectQueues, stoppingToken).ConfigureAwait(false);
 
             SimulatorLog.Started(_logger, _options.ConsumerCount,
-                _options.InjectQueue, _options.CaptureQueue,
+                injectQueuesDisplay, _options.CaptureQueue,
                 _options.MinLatencyMs, _options.MaxLatencyMs);
 
             var tasks = new Task[_options.ConsumerCount];
             for (var i = 0; i < _options.ConsumerCount; i++)
-                tasks[i] = RunConsumerAsync(connection, stoppingToken);
+                tasks[i] = RunConsumerAsync(connection, injectQueues[i % injectQueues.Count], stoppingToken);
 
             await Task.WhenAll(tasks).ConfigureAwait(false);
             SimulatorLog.Stopped(_logger);
@@ -74,7 +76,8 @@ public sealed class SimulatorWorker : BackgroundService
         }
     }
 
-    private async Task DeclareQueuesAsync(IConnection connection, CancellationToken ct)
+    private async Task DeclareQueuesAsync(
+        IConnection connection, IReadOnlyList<string> injectQueues, CancellationToken ct)
     {
         var opts = new CreateChannelOptions(
             publisherConfirmationsEnabled: false,
@@ -82,10 +85,11 @@ public sealed class SimulatorWorker : BackgroundService
 
         await using var ch = await connection.CreateChannelAsync(opts, ct).ConfigureAwait(false);
 
-        await ch.QueueDeclareAsync(
-            _options.InjectQueue, durable: true, exclusive: false, autoDelete: false,
-            arguments: null, noWait: false, passive: false, cancellationToken: ct)
-            .ConfigureAwait(false);
+        foreach (var q in injectQueues)
+            await ch.QueueDeclareAsync(
+                q, durable: true, exclusive: false, autoDelete: false,
+                arguments: null, noWait: false, passive: false, cancellationToken: ct)
+                .ConfigureAwait(false);
 
         await ch.QueueDeclareAsync(
             _options.CaptureQueue, durable: true, exclusive: false, autoDelete: false,
@@ -93,7 +97,7 @@ public sealed class SimulatorWorker : BackgroundService
             .ConfigureAwait(false);
     }
 
-    private async Task RunConsumerAsync(IConnection connection, CancellationToken stoppingToken)
+    private async Task RunConsumerAsync(IConnection connection, string injectQueue, CancellationToken stoppingToken)
     {
         var channelOpts = new CreateChannelOptions(
             publisherConfirmationsEnabled: false,
@@ -156,7 +160,7 @@ public sealed class SimulatorWorker : BackgroundService
             };
 
             await consumeChannel.BasicConsumeAsync(
-                queue: _options.InjectQueue,
+                queue: injectQueue,
                 autoAck: false,
                 consumerTag: string.Empty,
                 noLocal: false,

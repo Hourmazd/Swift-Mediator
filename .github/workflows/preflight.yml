@@ -80,6 +80,8 @@ jobs:
             check MQ_QUEUE_MANAGER "${{ vars.MQ_QUEUE_MANAGER }}"
             check MQ_CHANNEL       "${{ vars.MQ_CHANNEL }}"
             check INJECT_QUEUE     "${{ vars.INJECT_QUEUE }}"
+            echo "note  MT_INJECT_QUEUE=${MT_INJECT_QUEUE:-<falls back to INJECT_QUEUE>}"
+            echo "note  MX_INJECT_QUEUE=${MX_INJECT_QUEUE:-<falls back to INJECT_QUEUE>}"
             check CAPTURE_QUEUE    "${{ vars.CAPTURE_QUEUE }}"
             check MQ_USER          "${{ secrets.MQ_USER }}"
             check MQ_PASSWORD      "${{ secrets.MQ_PASSWORD }}"

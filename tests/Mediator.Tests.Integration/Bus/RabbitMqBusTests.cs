@@ -32,7 +32,7 @@ public sealed class RabbitMqBusTests : IAsyncLifetime
 
         _metrics = new MediatorMetrics(new RequestReplyCorrelator());
         _bus = new RabbitMqMessageBus(
-            ConnectionString, _injectQueue, [_captureQueue],
+            ConnectionString, _injectQueue, _injectQueue, [_captureQueue],
             _metrics, NullLogger<RabbitMqMessageBus>.Instance);
         await _bus.InitializeAsync(CancellationToken.None);
     }
@@ -111,6 +111,53 @@ public sealed class RabbitMqBusTests : IAsyncLifetime
         catch (OperationCanceledException) { }
 
         Encoding.UTF8.GetString(msg.Body.Span).Should().Contain(uetr);
+    }
+
+    [Fact]
+    public async Task PublishAsync_RoutesToFormatSpecificQueues_WhenDistinctQueuesConfigured()
+    {
+        if (!_available) return;
+
+        var mtQueue = $"test.inject.mt.{Guid.NewGuid():N}";
+        var mxQueue = $"test.inject.mx.{Guid.NewGuid():N}";
+        using var metrics = new MediatorMetrics(new RequestReplyCorrelator());
+        await using var bus = new RabbitMqMessageBus(
+            ConnectionString, mtQueue, mxQueue, [_captureQueue],
+            metrics, NullLogger<RabbitMqMessageBus>.Instance);
+        await bus.InitializeAsync(CancellationToken.None);
+
+        var mtReceived = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var mxReceived = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var factory = new ConnectionFactory { Uri = new Uri(ConnectionString) };
+        await using var conn = await factory.CreateConnectionAsync(CancellationToken.None);
+        var ch = await conn.CreateChannelAsync(
+            new CreateChannelOptions(publisherConfirmationsEnabled: false, publisherConfirmationTrackingEnabled: false));
+
+        var mtConsumer = new AsyncEventingBasicConsumer(ch);
+        mtConsumer.ReceivedAsync += (_, ea) => { mtReceived.TrySetResult(ea.Body.ToArray()); return Task.CompletedTask; };
+        await ch.BasicConsumeAsync(mtQueue, autoAck: true, consumerTag: string.Empty,
+            noLocal: false, exclusive: false, arguments: null, consumer: mtConsumer);
+
+        var mxConsumer = new AsyncEventingBasicConsumer(ch);
+        mxConsumer.ReceivedAsync += (_, ea) => { mxReceived.TrySetResult(ea.Body.ToArray()); return Task.CompletedTask; };
+        await ch.BasicConsumeAsync(mxQueue, autoAck: true, consumerTag: string.Empty,
+            noLocal: false, exclusive: false, arguments: null, consumer: mxConsumer);
+
+        var mtUetr = Guid.NewGuid().ToString("D").ToLowerInvariant();
+        await bus.PublishAsync(
+            new BusMessage(Encoding.UTF8.GetBytes($"{{3:{{121:{mtUetr}}}}}{{4:\n-}}"), MessageFormat.Mt));
+
+        var mxUetr = Guid.NewGuid().ToString("D").ToLowerInvariant();
+        await bus.PublishAsync(
+            new BusMessage(Encoding.UTF8.GetBytes(BuildMxReply(mxUetr)), MessageFormat.Mx));
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var mtBody = await mtReceived.Task.WaitAsync(cts.Token);
+        var mxBody = await mxReceived.Task.WaitAsync(cts.Token);
+
+        Encoding.UTF8.GetString(mtBody).Should().Contain(mtUetr, "MT message must route to MT queue");
+        Encoding.UTF8.GetString(mxBody).Should().Contain(mxUetr, "MX message must route to MX queue");
     }
 
     private static async Task<bool> IsAvailableAsync()

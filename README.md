@@ -353,7 +353,7 @@ Publishes outbound messages onto the inject queue.
 
 ```csharp
 ValueTask PublishAsync(BusMessage message, CancellationToken cancellationToken);
-string InjectDestination { get; }
+IReadOnlyList<string> InjectDestinations { get; }  // one or two queue/topic names
 bool IsReady { get; }
 ```
 
@@ -593,7 +593,9 @@ Example: `Bus__IbmMq__Password=secret` maps to `Bus → IbmMq → Password`.
 | `Bus:InjectProvider` | *(absent)* | Overrides `Provider` for the inject (outbound) side only. |
 | `Bus:CaptureProvider` | *(absent)* | Overrides `Provider` for the capture (inbound) side only. |
 | `Bus:ConnectionString` | `amqp://guest:guest@localhost:5672` | AMQP connection URI for RabbitMQ. Supply credentials via env var in production. |
-| `Bus:InjectQueue` | `mediator.inject` | Queue the mediator publishes outbound MT messages to. Must match what the vendor consumes. |
+| `Bus:InjectQueue` | `mediator.inject` | Default inject queue — used for all messages when the format-specific overrides below are absent. |
+| `Bus:MtInjectQueue` | *(absent)* | Optional. When set, MT messages are published here instead of `Bus:InjectQueue`. |
+| `Bus:MxInjectQueue` | *(absent)* | Optional. When set, MX messages are published here instead of `Bus:InjectQueue`. |
 | `Bus:CaptureQueue` | `mediator.capture` | Queue(s) the mediator consumes replies from. **Comma-separated for multiple queues:** `queue.a,queue.b,queue.c`. Must match what the vendor publishes to. |
 
 ### Bus — IBM MQ
@@ -794,6 +796,8 @@ Bus__IbmMq__QueueManager=QMGR1 \
 Bus__IbmMq__UserId=appuser \
 Bus__IbmMq__Password=secret \
 Bus__InjectQueue=INJECT.QUEUE \
+Bus__MtInjectQueue=MT.INJECT.QUEUE \
+Bus__MxInjectQueue=MX.INJECT.QUEUE \
 Bus__CaptureQueue=CAPTURE.QUEUE \
 Backplane__Provider=Redis \
   dotnet run --project src/Mediator.Api
@@ -867,7 +871,9 @@ For multiple environments in one run:
 | Variable | `VM_USER` | — | SSH user |
 | Variable | `HOST_PORT` | `8080` | nginx listen port |
 | Variable | `BUS_PROVIDER` | `IbmMq` (vendor) | Bus adapter |
-| Variable | `INJECT_QUEUE` | `mediator.inject` | Inject queue name |
+| Variable | `INJECT_QUEUE` | `mediator.inject` | Default inject queue (all formats when format-specific vars are absent) |
+| Variable | `MT_INJECT_QUEUE` | *(absent)* | Optional. MT-only inject queue — falls back to `INJECT_QUEUE` when not set |
+| Variable | `MX_INJECT_QUEUE` | *(absent)* | Optional. MX-only inject queue — falls back to `INJECT_QUEUE` when not set |
 | Variable | `CAPTURE_QUEUE` | `mediator.capture` | Capture queue name(s) — comma-separated for multiple |
 | Variable | `IBM_MQ_HOST` | — | IBM MQ hostname or IP |
 | Variable | `IBM_MQ_PORT` | `1414` | IBM MQ port |

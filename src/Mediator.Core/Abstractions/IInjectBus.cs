@@ -4,7 +4,7 @@ namespace Mediator.Core.Abstractions;
 
 public interface IInjectBus : IAsyncDisposable
 {
-    string InjectDestination { get; }
+    IReadOnlyList<string> InjectDestinations { get; }
 
     bool IsReady { get; }
 
