@@ -47,15 +47,8 @@ services:
       GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_PASSWORD:-admin}"
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_FEATURE_TOGGLES_ENABLE: "publicDashboards"
-      INFLUXDB_URL: "http://influxdb:8086"
-      INFLUXDB_TOKEN: "${INFLUXDB_TOKEN:-DsUHBYPcF4Urs0FZgCOpizeW2KGsUNMyo0zmOQMUU2aav0pnMqj2JQQJ99CHAC5RqLJEqg7NAAACAZCRXGPZ}"
-      INFLUXDB_ORG: "${INFLUXDB_ORG:-EY}"
-      INFLUXDB_BUCKET: "${INFLUXDB_BUCKET:-PerfTest}"
     volumes:
       - grafana-data:/var/lib/grafana
-      - ./grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./grafana-dashboard.json:/var/lib/grafana/dashboards/grafana-dashboard.json:ro
-      - ./grafana-logs-dashboard.json:/var/lib/grafana/dashboards/grafana-logs-dashboard.json:ro
     depends_on:
       influxdb:
         condition: service_healthy
