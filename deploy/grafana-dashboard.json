@@ -1,185 +1,235 @@
 {
-  "__inputs": [
-    {
-      "name": "DS_INFLUXDB",
-      "label": "InfluxDB",
-      "description": "InfluxDB v2 with Flux query language. URL: http://10.2.0.9:8086, Org: EY, Bucket: PerfTest",
-      "type": "datasource",
-      "pluginId": "influxdb",
-      "pluginName": "InfluxDB"
-    }
-  ],
-  "__requires": [
-    {"type": "grafana", "id": "grafana", "name": "Grafana", "version": "10.0.0"},
-    {"type": "datasource", "id": "influxdb", "name": "InfluxDB", "version": "1.0.0"},
-    {"type": "panel", "id": "timeseries", "name": "Time series", "version": ""},
-    {"type": "panel", "id": "stat", "name": "Stat", "version": ""},
-    {"type": "panel", "id": "row", "name": "Row", "version": ""}
-  ],
-  "annotations": {"list": []},
-  "editable": true,
-  "fiscalYearStartMonth": 0,
-  "graphTooltip": 1,
-  "links": [],
-  "refresh": "10s",
-  "schemaVersion": 38,
-  "tags": ["swift", "mediator", "performance"],
-  "time": {"from": "now-1h", "to": "now"},
-  "timepicker": {},
-  "timezone": "browser",
-  "title": "Swift Mediator Performance",
-  "uid": "swift-mediator-perf-v1",
-  "version": 1,
-  "templating": {
+  "annotations": {
     "list": [
       {
-        "current": {"selected": true, "text": "All", "value": "$__all"},
-        "datasource": {"type": "influxdb", "uid": "influxdb-perf"},
-        "definition": "import \"influxdata/influxdb/schema\" schema.tagValues(bucket: \"PerfTest\", tag: \"environment\")",
-        "hide": 0,
-        "includeAll": true,
-        "allValue": ".*",
-        "multi": false,
-        "name": "environment",
-        "options": [],
-        "query": "import \"influxdata/influxdb/schema\" schema.tagValues(bucket: \"PerfTest\", tag: \"environment\")",
-        "refresh": 2,
-        "sort": 0,
-        "type": "query",
-        "label": "Environment"
-      },
-      {
-        "current": {"selected": true, "text": "All", "value": "$__all"},
-        "datasource": {"type": "influxdb", "uid": "influxdb-perf"},
-        "definition": "import \"influxdata/influxdb/schema\" schema.tagValues(bucket: \"PerfTest\", tag: \"instance\")",
-        "hide": 0,
-        "includeAll": true,
-        "allValue": ".*",
-        "multi": false,
-        "name": "instance",
-        "options": [],
-        "query": "import \"influxdata/influxdb/schema\" schema.tagValues(bucket: \"PerfTest\", tag: \"instance\")",
-        "refresh": 2,
-        "sort": 0,
-        "type": "query",
-        "label": "Instance"
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
       }
     ]
   },
+  "description": "Mediator performance metrics from InfluxDB (bucket PerfTest, measurement mediator).",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": 11,
+  "links": [],
   "panels": [
     {
       "collapsed": false,
-      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 0},
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
       "id": 1,
-      "title": "Current State",
+      "panels": [],
+      "title": "Overview",
       "type": "row"
     },
     {
-      "datasource": {"type": "influxdb", "uid": "influxdb-perf"},
+      "datasource": {
+        "type": "influxdb",
+        "uid": "afvr4y63gz85ce"
+      },
       "fieldConfig": {
         "defaults": {
-          "color": {"mode": "thresholds"},
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 0,
+          "mappings": [],
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              {"color": "green", "value": null},
-              {"color": "yellow", "value": 5000},
-              {"color": "red", "value": 20000}
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 500
+              },
+              {
+                "color": "red",
+                "value": 1000
+              }
             ]
           },
-          "unit": "short",
-          "mappings": []
+          "unit": "short"
         },
         "overrides": []
       },
-      "gridPos": {"h": 4, "w": 6, "x": 0, "y": 1},
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 1
+      },
       "id": 2,
       "options": {
-        "reduceOptions": {"calcs": ["last"], "fields": "", "values": false},
-        "orientation": "auto",
-        "textMode": "auto",
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "area",
-        "justifyMode": "auto"
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "auto",
+        "wideLayout": true
       },
+      "pluginVersion": "10.4.0",
       "targets": [
         {
-          "datasource": {"type": "influxdb", "uid": "influxdb-perf"},
-          "query": "from(bucket: \"PerfTest\")\n  |> range(start: -2m)\n  |> filter(fn: (r) => r._measurement == \"mediator\")\n  |> filter(fn: (r) => r._field == \"requests_inflight\")\n  |> filter(fn: (r) => r.environment =~ /${environment}/)\n  |> last()\n  |> sum()",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "afvr4y63gz85ce"
+          },
+          "query": "from(bucket: \"PerfTest\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"mediator\")\n  |> filter(fn: (r) => r[\"_field\"] == \"requests_inflight\")\n  |> filter(fn: (r) => r[\"environment\"] =~ /^${environment:regex}$/)\n  |> filter(fn: (r) => r[\"instance\"] =~ /^${instance:regex}$/)\n  |> last()\n  |> group()\n  |> sum()\n",
           "refId": "A"
         }
       ],
-      "title": "Inflight Now",
+      "title": "Inflight now (all instances)",
       "type": "stat"
     },
     {
-      "datasource": {"type": "influxdb", "uid": "influxdb-perf"},
+      "datasource": {
+        "type": "influxdb",
+        "uid": "afvr4y63gz85ce"
+      },
       "fieldConfig": {
         "defaults": {
-          "color": {"mode": "thresholds"},
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 0,
+          "mappings": [],
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              {"color": "green", "value": null},
-              {"color": "red", "value": 1}
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
             ]
           },
-          "unit": "short",
-          "mappings": []
+          "unit": "short"
         },
         "overrides": []
       },
-      "gridPos": {"h": 4, "w": 6, "x": 6, "y": 1},
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 1
+      },
       "id": 3,
       "options": {
-        "reduceOptions": {"calcs": ["last"], "fields": "", "values": false},
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
         "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
         "textMode": "auto",
-        "colorMode": "background",
-        "graphMode": "none",
-        "justifyMode": "auto"
+        "wideLayout": true
       },
+      "pluginVersion": "10.4.0",
       "targets": [
         {
-          "datasource": {"type": "influxdb", "uid": "influxdb-perf"},
-          "query": "from(bucket: \"PerfTest\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"mediator\")\n  |> filter(fn: (r) => r._field == \"requests_timed_out\")\n  |> filter(fn: (r) => r.environment =~ /${environment}/)\n  |> last()\n  |> sum()",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "afvr4y63gz85ce"
+          },
+          "query": "from(bucket: \"PerfTest\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"mediator\")\n  |> filter(fn: (r) => r[\"_field\"] == \"requests_timed_out\")\n  |> filter(fn: (r) => r[\"environment\"] =~ /^${environment:regex}$/)\n  |> filter(fn: (r) => r[\"instance\"] =~ /^${instance:regex}$/)\n  |> difference(nonNegative: true)\n  |> sum()\n  |> group()\n  |> sum()\n",
           "refId": "A"
         }
       ],
-      "title": "Timed Out (total)",
+      "title": "Timed out (total)",
       "type": "stat"
     },
     {
-      "datasource": {"type": "influxdb", "uid": "influxdb-perf"},
+      "datasource": {
+        "type": "influxdb",
+        "uid": "afvr4y63gz85ce"
+      },
       "fieldConfig": {
         "defaults": {
-          "color": {"mode": "thresholds"},
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 0,
+          "mappings": [],
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              {"color": "green", "value": null},
-              {"color": "red", "value": 1}
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
             ]
           },
-          "unit": "short",
-          "mappings": []
+          "unit": "short"
         },
         "overrides": []
       },
-      "gridPos": {"h": 4, "w": 6, "x": 12, "y": 1},
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 1
+      },
       "id": 4,
       "options": {
-        "reduceOptions": {"calcs": ["last"], "fields": "", "values": false},
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
         "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
         "textMode": "auto",
-        "colorMode": "background",
-        "graphMode": "none",
-        "justifyMode": "auto"
+        "wideLayout": true
       },
+      "pluginVersion": "10.4.0",
       "targets": [
         {
-          "datasource": {"type": "influxdb", "uid": "influxdb-perf"},
-          "query": "from(bucket: \"PerfTest\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"mediator\")\n  |> filter(fn: (r) => r._field == \"requests_failed\")\n  |> filter(fn: (r) => r.environment =~ /${environment}/)\n  |> last()\n  |> sum()",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "afvr4y63gz85ce"
+          },
+          "query": "from(bucket: \"PerfTest\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"mediator\")\n  |> filter(fn: (r) => r[\"_field\"] == \"requests_failed\")\n  |> filter(fn: (r) => r[\"environment\"] =~ /^${environment:regex}$/)\n  |> filter(fn: (r) => r[\"instance\"] =~ /^${instance:regex}$/)\n  |> difference(nonNegative: true)\n  |> sum()\n  |> group()\n  |> sum()\n",
           "refId": "A"
         }
       ],
@@ -187,285 +237,934 @@
       "type": "stat"
     },
     {
-      "datasource": {"type": "influxdb", "uid": "influxdb-perf"},
+      "datasource": {
+        "type": "influxdb",
+        "uid": "afvr4y63gz85ce"
+      },
       "fieldConfig": {
         "defaults": {
-          "color": {"mode": "thresholds"},
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 0,
+          "mappings": [],
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              {"color": "green", "value": null},
-              {"color": "yellow", "value": 1},
-              {"color": "red", "value": 100}
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
             ]
           },
-          "unit": "short",
-          "mappings": []
+          "unit": "short"
         },
         "overrides": []
       },
-      "gridPos": {"h": 4, "w": 6, "x": 18, "y": 1},
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 1
+      },
       "id": 5,
       "options": {
-        "reduceOptions": {"calcs": ["last"], "fields": "", "values": false},
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
         "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
         "textMode": "auto",
-        "colorMode": "background",
-        "graphMode": "none",
-        "justifyMode": "auto"
+        "wideLayout": true
       },
+      "pluginVersion": "10.4.0",
       "targets": [
         {
-          "datasource": {"type": "influxdb", "uid": "influxdb-perf"},
-          "query": "from(bucket: \"PerfTest\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"mediator\")\n  |> filter(fn: (r) => r._field == \"requests_rejected\")\n  |> filter(fn: (r) => r.environment =~ /${environment}/)\n  |> last()\n  |> sum()",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "afvr4y63gz85ce"
+          },
+          "query": "from(bucket: \"PerfTest\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"mediator\")\n  |> filter(fn: (r) => r[\"_field\"] == \"requests_rejected\")\n  |> filter(fn: (r) => r[\"environment\"] =~ /^${environment:regex}$/)\n  |> filter(fn: (r) => r[\"instance\"] =~ /^${instance:regex}$/)\n  |> difference(nonNegative: true)\n  |> sum()\n  |> group()\n  |> sum()\n",
           "refId": "A"
         }
       ],
-      "title": "Rejected / Saturated (total)",
+      "title": "Rejected (total)",
       "type": "stat"
     },
     {
       "collapsed": false,
-      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 5},
-      "id": 10,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 5
+      },
+      "id": 6,
+      "panels": [],
       "title": "Throughput & Latency",
       "type": "row"
     },
     {
-      "datasource": {"type": "influxdb", "uid": "influxdb-perf"},
+      "datasource": {
+        "type": "influxdb",
+        "uid": "afvr4y63gz85ce"
+      },
       "fieldConfig": {
         "defaults": {
-          "color": {"mode": "palette-classic"},
+          "color": {
+            "mode": "palette-classic"
+          },
           "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 10,
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
             "lineInterpolation": "linear",
-            "showPoints": "auto",
-            "spanNulls": false
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
           },
           "unit": "reqps"
         },
         "overrides": []
       },
-      "gridPos": {"h": 9, "w": 14, "x": 0, "y": 6},
-      "id": 11,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 6
+      },
+      "id": 7,
       "options": {
-        "tooltip": {"mode": "multi", "sort": "desc"},
-        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}
+        "legend": {
+          "calcs": [
+            "last",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       },
       "targets": [
         {
-          "datasource": {"type": "influxdb", "uid": "influxdb-perf"},
-          "query": "from(bucket: \"PerfTest\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"mediator\")\n  |> filter(fn: (r) => r._field == \"requests_started\")\n  |> filter(fn: (r) => r.environment =~ /${environment}/)\n  |> filter(fn: (r) => r.instance =~ /${instance}/)\n  |> derivative(unit: 1s, nonNegative: true)\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "afvr4y63gz85ce"
+          },
+          "query": "from(bucket: \"PerfTest\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"mediator\")\n  |> filter(fn: (r) => r[\"_field\"] == \"requests_started\")\n  |> filter(fn: (r) => r[\"environment\"] =~ /^${environment:regex}$/)\n  |> filter(fn: (r) => r[\"instance\"] =~ /^${instance:regex}$/)\n  |> derivative(unit: 1s, nonNegative: true)\n  |> keep(columns: [\"_time\", \"_value\", \"_field\", \"instance\"])\n",
           "refId": "A"
         }
       ],
-      "title": "Request Rate (req/s) per Instance",
+      "title": "Request rate (req/s) per instance",
       "type": "timeseries"
     },
     {
-      "datasource": {"type": "influxdb", "uid": "influxdb-perf"},
+      "datasource": {
+        "type": "influxdb",
+        "uid": "afvr4y63gz85ce"
+      },
       "fieldConfig": {
         "defaults": {
-          "color": {"mode": "palette-classic"},
+          "color": {
+            "mode": "palette-classic"
+          },
           "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 10,
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
             "lineInterpolation": "linear",
-            "showPoints": "auto",
-            "spanNulls": false
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
           },
           "unit": "ms"
         },
         "overrides": []
       },
-      "gridPos": {"h": 9, "w": 10, "x": 14, "y": 6},
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 6
+      },
+      "id": 8,
+      "options": {
+        "legend": {
+          "calcs": [
+            "last",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "afvr4y63gz85ce"
+          },
+          "query": "from(bucket: \"PerfTest\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"mediator\")\n  |> filter(fn: (r) => r[\"_field\"] == \"latency_avg_ms\")\n  |> filter(fn: (r) => r[\"environment\"] =~ /^${environment:regex}$/)\n  |> filter(fn: (r) => r[\"instance\"] =~ /^${instance:regex}$/)\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> keep(columns: [\"_time\", \"_value\", \"instance\"])\n",
+          "refId": "A"
+        }
+      ],
+      "title": "Avg latency (ms) per instance",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 14
+      },
+      "id": 9,
+      "panels": [],
+      "title": "Request outcomes (rates)",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "afvr4y63gz85ce"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "reqps"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "requests_succeeded"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "requests_timed_out"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "requests_failed"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "red",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "requests_rejected"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "purple",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 15
+      },
+      "id": 10,
+      "options": {
+        "legend": {
+          "calcs": [
+            "last",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "afvr4y63gz85ce"
+          },
+          "query": "from(bucket: \"PerfTest\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"mediator\")\n  |> filter(fn: (r) => r[\"_field\"] == \"requests_succeeded\" or r[\"_field\"] == \"requests_timed_out\" or r[\"_field\"] == \"requests_failed\" or r[\"_field\"] == \"requests_rejected\")\n  |> filter(fn: (r) => r[\"environment\"] =~ /^${environment:regex}$/)\n  |> filter(fn: (r) => r[\"instance\"] =~ /^${instance:regex}$/)\n  |> derivative(unit: 1s, nonNegative: true)\n  |> keep(columns: [\"_time\", \"_value\", \"_field\", \"instance\"])\n",
+          "refId": "A"
+        }
+      ],
+      "title": "Succeeded / Timed out / Failed / Rejected (req/s) per instance",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 24
+      },
+      "id": 11,
+      "panels": [],
+      "title": "Backplane & Errors",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "afvr4y63gz85ce"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 25
+      },
       "id": 12,
       "options": {
-        "tooltip": {"mode": "multi", "sort": "desc"},
-        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}
+        "legend": {
+          "calcs": [
+            "last",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       },
       "targets": [
         {
-          "datasource": {"type": "influxdb", "uid": "influxdb-perf"},
-          "query": "from(bucket: \"PerfTest\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"mediator\")\n  |> filter(fn: (r) => r._field == \"latency_avg_ms\")\n  |> filter(fn: (r) => r.environment =~ /${environment}/)\n  |> filter(fn: (r) => r.instance =~ /${instance}/)\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "afvr4y63gz85ce"
+          },
+          "query": "from(bucket: \"PerfTest\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"mediator\")\n  |> filter(fn: (r) => r[\"_field\"] == \"requests_inflight\")\n  |> filter(fn: (r) => r[\"environment\"] =~ /^${environment:regex}$/)\n  |> filter(fn: (r) => r[\"instance\"] =~ /^${instance:regex}$/)\n  |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false)\n  |> keep(columns: [\"_time\", \"_value\", \"instance\"])\n",
           "refId": "A"
         }
       ],
-      "title": "Avg Latency per Instance (ms)",
+      "title": "Inflight over time per instance",
       "type": "timeseries"
     },
     {
-      "collapsed": false,
-      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 15},
-      "id": 20,
-      "title": "Request Outcomes",
-      "type": "row"
-    },
-    {
-      "datasource": {"type": "influxdb", "uid": "influxdb-perf"},
+      "datasource": {
+        "type": "influxdb",
+        "uid": "afvr4y63gz85ce"
+      },
       "fieldConfig": {
         "defaults": {
-          "color": {"mode": "palette-classic"},
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 8,
-            "lineInterpolation": "linear",
-            "showPoints": "auto",
-            "spanNulls": false
+          "color": {
+            "mode": "palette-classic"
           },
-          "unit": "reqps"
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "cps"
         },
         "overrides": [
           {
-            "matcher": {"id": "byName", "options": "requests_timed_out"},
-            "properties": [{"id": "color", "value": {"fixedColor": "orange", "mode": "fixed"}}]
+            "matcher": {
+              "id": "byRegexp",
+              "options": "backplane_relays"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
           },
           {
-            "matcher": {"id": "byName", "options": "requests_failed"},
-            "properties": [{"id": "color", "value": {"fixedColor": "red", "mode": "fixed"}}]
+            "matcher": {
+              "id": "byRegexp",
+              "options": "backplane_completions_received"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
           },
           {
-            "matcher": {"id": "byName", "options": "requests_rejected"},
-            "properties": [{"id": "color", "value": {"fixedColor": "purple", "mode": "fixed"}}]
-          },
-          {
-            "matcher": {"id": "byName", "options": "requests_succeeded"},
-            "properties": [{"id": "color", "value": {"fixedColor": "green", "mode": "fixed"}}]
+            "matcher": {
+              "id": "byRegexp",
+              "options": "backplane_completions_local"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "yellow",
+                  "mode": "fixed"
+                }
+              }
+            ]
           }
         ]
       },
-      "gridPos": {"h": 9, "w": 24, "x": 0, "y": 16},
-      "id": 21,
-      "options": {
-        "tooltip": {"mode": "multi", "sort": "desc"},
-        "legend": {"displayMode": "table", "placement": "right", "showLegend": true, "calcs": ["mean", "max", "sum"]}
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 25
       },
-      "targets": [
-        {
-          "datasource": {"type": "influxdb", "uid": "influxdb-perf"},
-          "query": "from(bucket: \"PerfTest\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"mediator\")\n  |> filter(fn: (r) => r._field == \"requests_succeeded\" or r._field == \"requests_timed_out\" or r._field == \"requests_failed\" or r._field == \"requests_rejected\")\n  |> filter(fn: (r) => r.environment =~ /${environment}/)\n  |> filter(fn: (r) => r.instance =~ /${instance}/)\n  |> derivative(unit: 1s, nonNegative: true)\n  |> aggregateWindow(every: v.windowPeriod, fn: sum, createEmpty: false)",
-          "refId": "A"
-        }
-      ],
-      "title": "Request Outcomes Rate",
-      "type": "timeseries"
-    },
-    {
-      "collapsed": false,
-      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 25},
-      "id": 30,
-      "title": "Infrastructure Health",
-      "type": "row"
-    },
-    {
-      "datasource": {"type": "influxdb", "uid": "influxdb-perf"},
-      "fieldConfig": {
-        "defaults": {
-          "color": {"mode": "palette-classic"},
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 10,
-            "lineInterpolation": "linear",
-            "showPoints": "auto",
-            "spanNulls": false
-          },
-          "unit": "short"
+      "id": 13,
+      "options": {
+        "legend": {
+          "calcs": [
+            "last",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
         },
-        "overrides": []
-      },
-      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 26},
-      "id": 31,
-      "options": {
-        "tooltip": {"mode": "multi", "sort": "desc"},
-        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       },
       "targets": [
         {
-          "datasource": {"type": "influxdb", "uid": "influxdb-perf"},
-          "query": "from(bucket: \"PerfTest\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"mediator\")\n  |> filter(fn: (r) => r._field == \"requests_inflight\")\n  |> filter(fn: (r) => r.environment =~ /${environment}/)\n  |> filter(fn: (r) => r.instance =~ /${instance}/)\n  |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false)",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "afvr4y63gz85ce"
+          },
+          "query": "from(bucket: \"PerfTest\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"mediator\")\n  |> filter(fn: (r) => r[\"_field\"] == \"backplane_relays\" or r[\"_field\"] == \"backplane_completions_received\" or r[\"_field\"] == \"backplane_completions_local\")\n  |> filter(fn: (r) => r[\"environment\"] =~ /^${environment:regex}$/)\n  |> filter(fn: (r) => r[\"instance\"] =~ /^${instance:regex}$/)\n  |> derivative(unit: 1s, nonNegative: true)\n  |> keep(columns: [\"_time\", \"_value\", \"_field\", \"instance\"])\n",
           "refId": "A"
         }
       ],
-      "title": "Inflight Over Time per Instance",
+      "title": "Backplane: relays vs completions received vs local (msg/s)",
       "type": "timeseries"
     },
     {
-      "datasource": {"type": "influxdb", "uid": "influxdb-perf"},
+      "datasource": {
+        "type": "influxdb",
+        "uid": "afvr4y63gz85ce"
+      },
       "fieldConfig": {
         "defaults": {
-          "color": {"mode": "palette-classic"},
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 8,
-            "lineInterpolation": "linear",
-            "showPoints": "auto",
-            "spanNulls": false
+          "color": {
+            "mode": "palette-classic"
           },
-          "unit": "reqps"
-        },
-        "overrides": []
-      },
-      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 26},
-      "id": 32,
-      "options": {
-        "tooltip": {"mode": "multi", "sort": "desc"},
-        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}
-      },
-      "targets": [
-        {
-          "datasource": {"type": "influxdb", "uid": "influxdb-perf"},
-          "query": "from(bucket: \"PerfTest\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"mediator\")\n  |> filter(fn: (r) => r._field == \"backplane_relays\" or r._field == \"backplane_completions_received\" or r._field == \"backplane_completions_local\")\n  |> filter(fn: (r) => r.environment =~ /${environment}/)\n  |> filter(fn: (r) => r.instance =~ /${instance}/)\n  |> derivative(unit: 1s, nonNegative: true)\n  |> aggregateWindow(every: v.windowPeriod, fn: sum, createEmpty: false)",
-          "refId": "A"
-        }
-      ],
-      "title": "Backplane: Relays vs Completions",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {"type": "influxdb", "uid": "influxdb-perf"},
-      "fieldConfig": {
-        "defaults": {
-          "color": {"mode": "palette-classic"},
           "custom": {
-            "lineWidth": 2,
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
             "fillOpacity": 8,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
             "lineInterpolation": "linear",
-            "showPoints": "auto",
-            "spanNulls": false
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
           },
-          "unit": "short"
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "cps"
         },
         "overrides": [
           {
-            "matcher": {"id": "byName", "options": "backplane_relay_failed"},
-            "properties": [{"id": "color", "value": {"fixedColor": "red", "mode": "fixed"}}]
+            "matcher": {
+              "id": "byRegexp",
+              "options": "backplane_relay_failed"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "red",
+                  "mode": "fixed"
+                }
+              }
+            ]
           },
           {
-            "matcher": {"id": "byName", "options": "capture_extraction_failed"},
-            "properties": [{"id": "color", "value": {"fixedColor": "orange", "mode": "fixed"}}]
+            "matcher": {
+              "id": "byRegexp",
+              "options": "capture_extraction_failed"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
           },
           {
-            "matcher": {"id": "byName", "options": "captures_dropped"},
-            "properties": [{"id": "color", "value": {"fixedColor": "yellow", "mode": "fixed"}}]
+            "matcher": {
+              "id": "byRegexp",
+              "options": "captures_dropped"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "yellow",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "bus_reconnects"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "purple",
+                  "mode": "fixed"
+                }
+              }
+            ]
           }
         ]
       },
-      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 26},
-      "id": 33,
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 25
+      },
+      "id": 14,
       "options": {
-        "tooltip": {"mode": "multi", "sort": "desc"},
-        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}
+        "legend": {
+          "calcs": [
+            "last",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       },
       "targets": [
         {
-          "datasource": {"type": "influxdb", "uid": "influxdb-perf"},
-          "query": "from(bucket: \"PerfTest\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"mediator\")\n  |> filter(fn: (r) => r._field == \"backplane_relay_failed\" or r._field == \"capture_extraction_failed\" or r._field == \"captures_dropped\" or r._field == \"bus_reconnects\")\n  |> filter(fn: (r) => r.environment =~ /${environment}/)\n  |> filter(fn: (r) => r.instance =~ /${instance}/)\n  |> derivative(unit: 1s, nonNegative: true)\n  |> aggregateWindow(every: v.windowPeriod, fn: sum, createEmpty: false)",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "afvr4y63gz85ce"
+          },
+          "query": "from(bucket: \"PerfTest\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"mediator\")\n  |> filter(fn: (r) => r[\"_field\"] == \"backplane_relay_failed\" or r[\"_field\"] == \"capture_extraction_failed\" or r[\"_field\"] == \"captures_dropped\" or r[\"_field\"] == \"bus_reconnects\")\n  |> filter(fn: (r) => r[\"environment\"] =~ /^${environment:regex}$/)\n  |> filter(fn: (r) => r[\"instance\"] =~ /^${instance:regex}$/)\n  |> derivative(unit: 1s, nonNegative: true)\n  |> keep(columns: [\"_time\", \"_value\", \"_field\", \"instance\"])\n",
           "refId": "A"
         }
       ],
-      "title": "Errors: Relay Failures / Capture Drops / Bus Reconnects",
+      "title": "Error counters (rate): relay_failed / extraction_failed / captures_dropped / bus_reconnects",
       "type": "timeseries"
     }
-  ]
+  ],
+  "refresh": "10s",
+  "schemaVersion": 39,
+  "tags": [
+    "swift-mediator",
+    "performance",
+    "influxdb"
+  ],
+  "templating": {
+    "list": [
+      {
+        "allValue": ".*",
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "datasource": {
+          "type": "influxdb",
+          "uid": "afvr4y63gz85ce"
+        },
+        "definition": "import \"influxdata/influxdb/schema\"\nschema.tagValues(bucket: \"PerfTest\", tag: \"environment\")",
+        "hide": 0,
+        "includeAll": true,
+        "label": "Environment",
+        "multi": true,
+        "name": "environment",
+        "options": [],
+        "query": "import \"influxdata/influxdb/schema\"\nschema.tagValues(bucket: \"PerfTest\", tag: \"environment\")",
+        "refresh": 2,
+        "regex": "",
+        "skipUrlSync": false,
+        "sort": 1,
+        "type": "query"
+      },
+      {
+        "allValue": ".*",
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "datasource": {
+          "type": "influxdb",
+          "uid": "afvr4y63gz85ce"
+        },
+        "definition": "import \"influxdata/influxdb/schema\"\nschema.tagValues(bucket: \"PerfTest\", tag: \"instance\")",
+        "hide": 0,
+        "includeAll": true,
+        "label": "Instance",
+        "multi": true,
+        "name": "instance",
+        "options": [],
+        "query": "import \"influxdata/influxdb/schema\"\nschema.tagValues(bucket: \"PerfTest\", tag: \"instance\")",
+        "refresh": 2,
+        "regex": "",
+        "skipUrlSync": false,
+        "sort": 1,
+        "type": "query"
+      }
+    ]
+  },
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "5s",
+      "10s",
+      "30s",
+      "1m",
+      "5m"
+    ]
+  },
+  "timezone": "browser",
+  "title": "Swift Mediator Performance",
+  "uid": "swift-mediator-perf",
+  "version": 1,
+  "weekStart": ""
 }
