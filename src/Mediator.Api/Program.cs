@@ -227,6 +227,13 @@ builder.WebHost.ConfigureKestrel(k =>
 
 var app = builder.Build();
 
+var startupLogger = app.Services.GetRequiredService<ILogger<Program>>();
+MediatorLog.CorrelationConfigResolved(startupLogger,
+    correlationOpts.MtFieldTag,
+    correlationOpts.MxElementName,
+    correlationOpts.ResolvedCaptureMtFieldTag,
+    string.Join(", ", correlationOpts.ResolvedCaptureMxElementNames));
+
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
@@ -283,6 +290,9 @@ app.MapPost("/v1/messages", async (
             detail: "Could not extract correlation key from payload.",
             statusCode: StatusCodes.Status400BadRequest);
     }
+
+    if (format.Value == MessageFormat.Mt && payloadBytes.Length > 0 && payloadBytes[0] == (byte)'<')
+        MediatorLog.InjectFormatMismatch(logger, request.Format ?? "mt");
 
     using var _ = logger.BeginScope(new { Key = key });
 
