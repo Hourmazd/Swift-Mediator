@@ -50,4 +50,64 @@ public sealed class CompositeCorrelationKeyExtractorTests
         var empty = new CompositeCorrelationKeyExtractor([]);
         empty.TryExtract(AsciiBytes("{3:{121:abc}}"), MessageFormat.Mt, out _).Should().BeFalse();
     }
+
+    [Fact]
+    public void TryExtract_AmpFin_MxFirstOrder_MxExtractorWinsOverEmbeddedMtPattern()
+    {
+        var sut = new CompositeCorrelationKeyExtractor([
+            new MxCorrelationKeyExtractor("MsgUserReference"),
+            new MtCorrelationKeyExtractor("108"),
+        ]);
+        const string ampFin = """
+            <?xml version="1.0"?>
+            <AMP>
+              <ProtocolParameters>
+                <FIN>
+                  <UserHeaderBlock>
+                    <MsgUserReference>amp-ref-001</MsgUserReference>
+                  </UserHeaderBlock>
+                  <Body>{3:{108:embedded-fin-ref}}</Body>
+                </FIN>
+              </ProtocolParameters>
+            </AMP>
+            """;
+        sut.TryExtract(Utf8Bytes(ampFin), MessageFormat.Mt, out var key).Should().BeTrue();
+        key.Should().Be("amp-ref-001");
+    }
+
+    [Fact]
+    public void TryExtract_PlainFin_MxFirstOrder_MtExtractorWins()
+    {
+        var sut = new CompositeCorrelationKeyExtractor([
+            new MxCorrelationKeyExtractor("MsgUserReference"),
+            new MtCorrelationKeyExtractor("108"),
+        ]);
+        const string fin = "{3:{108:plain-ref-001}}";
+        sut.TryExtract(AsciiBytes(fin), MessageFormat.Mt, out var key).Should().BeTrue();
+        key.Should().Be("plain-ref-001");
+    }
+
+    [Fact]
+    public void TryExtract_MultipleCaptureMxNames_ResolvesCorrectElement()
+    {
+        var sut = new CompositeCorrelationKeyExtractor([
+            new MxCorrelationKeyExtractor("MsgUserReference"),
+            new MxCorrelationKeyExtractor("BizMsgIdr"),
+        ]);
+
+        const string ampFin = """
+            <?xml version="1.0"?>
+            <AMP><FIN><UserHeaderBlock><MsgUserReference>fin-ref</MsgUserReference></UserHeaderBlock></FIN></AMP>
+            """;
+        const string ampMx = """
+            <?xml version="1.0"?>
+            <AMP><AppHdr><BizMsgIdr>mx-ref</BizMsgIdr></AppHdr></AMP>
+            """;
+
+        sut.TryExtract(Utf8Bytes(ampFin), MessageFormat.Mx, out var key1).Should().BeTrue();
+        key1.Should().Be("fin-ref");
+
+        sut.TryExtract(Utf8Bytes(ampMx), MessageFormat.Mx, out var key2).Should().BeTrue();
+        key2.Should().Be("mx-ref");
+    }
 }

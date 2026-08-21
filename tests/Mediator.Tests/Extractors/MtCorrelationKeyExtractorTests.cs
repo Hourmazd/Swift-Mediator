@@ -99,9 +99,9 @@ public sealed class MtCorrelationKeyExtractorTests
     }
 
     [Fact]
-    public void TryExtract_WrongFormat_ReturnsFalse()
+    public void TryExtract_XmlBodyWithNoTagPattern_ReturnsFalse()
     {
-        var mt = $"{{3:{{121:{SampleKey}}}}}";
-        _sut.TryExtract(Bytes(mt), MessageFormat.Mx, out _).Should().BeFalse();
+        const string xml = "<Document><PmtId><UETR>some-uuid</UETR></PmtId></Document>";
+        _sut.TryExtract(Bytes(xml), MessageFormat.Mx, out _).Should().BeFalse();
     }
 }

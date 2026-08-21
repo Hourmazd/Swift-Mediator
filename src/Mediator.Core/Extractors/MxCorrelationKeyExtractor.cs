@@ -16,31 +16,54 @@ public sealed class MxCorrelationKeyExtractor : ICorrelationKeyExtractor
         Async = false,
     };
 
-    private readonly string _elementName;
+    private static readonly HashSet<string> DefaultAncestorExclusions =
+        new(StringComparer.Ordinal) { "Rltd", "Related", "OrgnlBizMsgIdr" };
 
-    public MxCorrelationKeyExtractor(string elementName)
+    private readonly string _elementName;
+    private readonly HashSet<string> _ancestorExclusions;
+
+    public MxCorrelationKeyExtractor(string elementName, IEnumerable<string>? ancestorExclusions = null)
     {
         _elementName = elementName;
+        _ancestorExclusions = ancestorExclusions is null
+            ? DefaultAncestorExclusions
+            : new HashSet<string>(ancestorExclusions, StringComparer.Ordinal);
     }
 
     public bool TryExtract(ReadOnlySpan<byte> message, MessageFormat format, [NotNullWhen(true)] out string? key)
     {
         key = null;
-        if (format != MessageFormat.Mx) return false;
         if (message.IsEmpty) return false;
 
         using var stream = new MemoryStream(message.ToArray());
         try
         {
             using var reader = XmlReader.Create(stream, ReaderSettings);
+            var ancestors = new Stack<string>();
+
             while (reader.Read())
             {
-                if (reader.NodeType == XmlNodeType.Element && reader.LocalName == _elementName)
+                switch (reader.NodeType)
                 {
-                    string candidate = reader.ReadElementContentAsString();
-                    if (string.IsNullOrWhiteSpace(candidate)) return false;
-                    key = candidate.Trim().ToLowerInvariant();
-                    return true;
+                    case XmlNodeType.Element:
+                        if (!reader.IsEmptyElement)
+                            ancestors.Push(reader.LocalName);
+
+                        if (reader.LocalName == _elementName && !IsExcluded(ancestors))
+                        {
+                            string candidate = reader.ReadElementContentAsString();
+                            if (!string.IsNullOrWhiteSpace(candidate))
+                            {
+                                key = candidate.Trim().ToLowerInvariant();
+                                return true;
+                            }
+                        }
+                        break;
+
+                    case XmlNodeType.EndElement:
+                        if (ancestors.Count > 0)
+                            ancestors.Pop();
+                        break;
                 }
             }
         }
@@ -49,6 +72,16 @@ public sealed class MxCorrelationKeyExtractor : ICorrelationKeyExtractor
             return false;
         }
 
+        return false;
+    }
+
+    private bool IsExcluded(Stack<string> ancestors)
+    {
+        foreach (var ancestor in ancestors)
+        {
+            if (_ancestorExclusions.Contains(ancestor))
+                return true;
+        }
         return false;
     }
 }

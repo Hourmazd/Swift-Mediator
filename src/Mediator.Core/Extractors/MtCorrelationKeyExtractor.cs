@@ -17,7 +17,6 @@ public sealed class MtCorrelationKeyExtractor : ICorrelationKeyExtractor
     public bool TryExtract(ReadOnlySpan<byte> message, MessageFormat format, [NotNullWhen(true)] out string? key)
     {
         key = null;
-        if (format != MessageFormat.Mt) return false;
         if (message.IsEmpty) return false;
 
         int idx = message.IndexOf(_prefix.Span);

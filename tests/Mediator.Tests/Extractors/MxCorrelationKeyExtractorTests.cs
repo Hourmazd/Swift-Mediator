@@ -125,9 +125,10 @@ public sealed class MxCorrelationKeyExtractorTests
     }
 
     [Fact]
-    public void TryExtract_WrongFormat_ReturnsFalse()
+    public void TryExtract_PlainFin_ReturnsFalse()
     {
-        _sut.TryExtract(Bytes(Pacs008(SampleKey)), MessageFormat.Mt, out _).Should().BeFalse();
+        const string fin = "{1:F01BANKBEBB3030000001}{3:{121:some-uuid}}{4:\r\n-}";
+        _sut.TryExtract(Bytes(fin), MessageFormat.Mt, out _).Should().BeFalse();
     }
 
     [Fact]
@@ -135,5 +136,96 @@ public sealed class MxCorrelationKeyExtractorTests
     {
         var xml = Pacs008(string.Empty);
         _sut.TryExtract(Bytes(xml), MessageFormat.Mx, out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public void TryExtract_SelfClosingTargetElement_ReturnsFalse()
+    {
+        const string xml = """
+            <?xml version="1.0"?>
+            <Document xmlns="urn:iso:std:iso:20022:tech:xsd:pacs.008.001.08">
+              <FIToFICstmrCdtTrf><CdtTrfTxInf><PmtId><UETR/></PmtId></CdtTrfTxInf></FIToFICstmrCdtTrf>
+            </Document>
+            """;
+        _sut.TryExtract(Bytes(xml), MessageFormat.Mx, out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public void TryExtract_WhitespaceOnlyElement_ReturnsFalse()
+    {
+        const string xml = """
+            <?xml version="1.0"?>
+            <Document xmlns="urn:iso:std:iso:20022:tech:xsd:pacs.008.001.08">
+              <FIToFICstmrCdtTrf><CdtTrfTxInf><PmtId><UETR>   </UETR></PmtId></CdtTrfTxInf></FIToFICstmrCdtTrf>
+            </Document>
+            """;
+        _sut.TryExtract(Bytes(xml), MessageFormat.Mx, out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public void TryExtract_ElementInsideRltd_ReturnsFalse()
+    {
+        var sut = new MxCorrelationKeyExtractor("BizMsgIdr");
+        const string xml = """
+            <?xml version="1.0"?>
+            <AppHdr>
+              <Rltd>
+                <AppHdr>
+                  <BizMsgIdr>original-ref</BizMsgIdr>
+                </AppHdr>
+              </Rltd>
+            </AppHdr>
+            """;
+        sut.TryExtract(Bytes(xml), MessageFormat.Mx, out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public void TryExtract_PrimaryBeforeRltd_ReturnsPrimary()
+    {
+        var sut = new MxCorrelationKeyExtractor("BizMsgIdr");
+        const string xml = """
+            <?xml version="1.0"?>
+            <AppHdr>
+              <BizMsgIdr>real-ref</BizMsgIdr>
+              <Rltd>
+                <AppHdr><BizMsgIdr>original-ref</BizMsgIdr></AppHdr>
+              </Rltd>
+            </AppHdr>
+            """;
+        sut.TryExtract(Bytes(xml), MessageFormat.Mx, out var key).Should().BeTrue();
+        key.Should().Be("real-ref");
+    }
+
+    [Fact]
+    public void TryExtract_RltdBeforePrimary_ReturnsPrimary()
+    {
+        var sut = new MxCorrelationKeyExtractor("BizMsgIdr");
+        const string xml = """
+            <?xml version="1.0"?>
+            <AppHdr>
+              <Rltd>
+                <AppHdr><BizMsgIdr>original-ref</BizMsgIdr></AppHdr>
+              </Rltd>
+              <BizMsgIdr>real-ref</BizMsgIdr>
+            </AppHdr>
+            """;
+        sut.TryExtract(Bytes(xml), MessageFormat.Mx, out var key).Should().BeTrue();
+        key.Should().Be("real-ref");
+    }
+
+    [Fact]
+    public void TryExtract_CustomAncestorExclusion_ExcludesCorrectly()
+    {
+        var sut = new MxCorrelationKeyExtractor("MsgUserReference",
+            ancestorExclusions: ["OrgnlGrpInf"]);
+        const string xml = """
+            <?xml version="1.0"?>
+            <Root>
+              <OrgnlGrpInf><MsgUserReference>old-ref</MsgUserReference></OrgnlGrpInf>
+              <MsgUserReference>real-ref</MsgUserReference>
+            </Root>
+            """;
+        sut.TryExtract(Bytes(xml), MessageFormat.Mx, out var key).Should().BeTrue();
+        key.Should().Be("real-ref");
     }
 }
