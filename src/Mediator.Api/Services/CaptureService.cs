@@ -13,7 +13,7 @@ public sealed class CaptureService : BackgroundService
     private readonly ICompletionBackplane _backplane;
     private readonly ICaptureBus _bus;
     private readonly IRequestReplyCorrelator _correlator;
-    private readonly ICorrelationKeyExtractor _keyExtractor;
+    private readonly ICaptureKeyExtractor _keyExtractor;
     private readonly MediatorMetrics _metrics;
     private readonly ILogger<CaptureService> _logger;
     private readonly Channel<(string Key, ReadOnlyMemory<byte> Payload, long Ticks)> _queue;
@@ -22,7 +22,7 @@ public sealed class CaptureService : BackgroundService
         ICompletionBackplane backplane,
         ICaptureBus bus,
         IRequestReplyCorrelator correlator,
-        ICorrelationKeyExtractor keyExtractor,
+        ICaptureKeyExtractor keyExtractor,
         MediatorMetrics metrics,
         ILogger<CaptureService> logger,
         IOptions<MediatorOptions> options)

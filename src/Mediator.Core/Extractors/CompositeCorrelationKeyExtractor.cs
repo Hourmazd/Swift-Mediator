@@ -4,7 +4,7 @@ using Mediator.Core.Domain;
 
 namespace Mediator.Core.Extractors;
 
-public sealed class CompositeCorrelationKeyExtractor : ICorrelationKeyExtractor
+public sealed class CompositeCorrelationKeyExtractor : ICorrelationKeyExtractor, IInjectKeyExtractor, ICaptureKeyExtractor
 {
     private readonly IReadOnlyList<ICorrelationKeyExtractor> _extractors;
 

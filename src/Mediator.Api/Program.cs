@@ -168,12 +168,20 @@ else
 }
 
 var correlationOpts = builder.Configuration.GetSection(CorrelationOptions.Section).Get<CorrelationOptions>() ?? new CorrelationOptions();
-builder.Services.AddSingleton(new MtCorrelationKeyExtractor(correlationOpts.MtFieldTag));
-builder.Services.AddSingleton(new MxCorrelationKeyExtractor(correlationOpts.MxElementName));
-builder.Services.AddSingleton<ICorrelationKeyExtractor>(sp => new CompositeCorrelationKeyExtractor([
-    sp.GetRequiredService<MtCorrelationKeyExtractor>(),
-    sp.GetRequiredService<MxCorrelationKeyExtractor>(),
-]));
+
+var injectExtractor = new CompositeCorrelationKeyExtractor([
+    new MxCorrelationKeyExtractor(correlationOpts.MxElementName),
+    new MtCorrelationKeyExtractor(correlationOpts.MtFieldTag),
+]);
+builder.Services.AddSingleton<IInjectKeyExtractor>(injectExtractor);
+
+var captureExtractors = correlationOpts.ResolvedCaptureMxElementNames
+    .Select(name => (ICorrelationKeyExtractor)new MxCorrelationKeyExtractor(name))
+    .Append(new MtCorrelationKeyExtractor(correlationOpts.ResolvedCaptureMtFieldTag))
+    .ToArray();
+builder.Services.AddSingleton<ICaptureKeyExtractor>(new CompositeCorrelationKeyExtractor(captureExtractors));
+
+builder.Services.AddSingleton<ICorrelationKeyExtractor>(injectExtractor);
 builder.Services.AddHostedService<CaptureService>();
 builder.Services.AddSingleton<ShutdownSignal>();
 builder.Services.AddHostedService<GracefulShutdownService>();
@@ -237,7 +245,7 @@ app.MapPost("/v1/messages", async (
     IInjectBus injectBus,
     ICaptureBus captureBus,
     ICompletionBackplane backplane,
-    ICorrelationKeyExtractor keyExtractor,
+    IInjectKeyExtractor keyExtractor,
     ShutdownSignal shutdownSignal,
     MediatorMetrics metrics,
     IOptions<MediatorOptions> opts,
