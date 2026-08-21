@@ -169,19 +169,19 @@ else
 
 var correlationOpts = builder.Configuration.GetSection(CorrelationOptions.Section).Get<CorrelationOptions>() ?? new CorrelationOptions();
 
-var injectExtractor = new CompositeCorrelationKeyExtractor([
-    new MxCorrelationKeyExtractor(correlationOpts.MxElementName),
-    new MtCorrelationKeyExtractor(correlationOpts.MtFieldTag),
-]);
+var injectExtractor = new CompositeCorrelationKeyExtractor(
+    correlationOpts.ResolvedInjectMxElementNames
+        .Select(name => (ICorrelationKeyExtractor)new MxCorrelationKeyExtractor(name))
+        .Concat(correlationOpts.ResolvedInjectMtFieldTags
+            .Select(tag => (ICorrelationKeyExtractor)new MtCorrelationKeyExtractor(tag))));
 builder.Services.AddSingleton<IInjectKeyExtractor>(injectExtractor);
 
 var captureExtractors = correlationOpts.ResolvedCaptureMxElementNames
     .Select(name => (ICorrelationKeyExtractor)new MxCorrelationKeyExtractor(name))
-    .Append(new MtCorrelationKeyExtractor(correlationOpts.ResolvedCaptureMtFieldTag))
-    .ToArray();
+    .Concat(correlationOpts.ResolvedCaptureMtFieldTags
+        .Select(tag => (ICorrelationKeyExtractor)new MtCorrelationKeyExtractor(tag)));
 builder.Services.AddSingleton<ICaptureKeyExtractor>(new CompositeCorrelationKeyExtractor(captureExtractors));
 
-builder.Services.AddSingleton<ICorrelationKeyExtractor>(injectExtractor);
 builder.Services.AddHostedService<CaptureService>();
 builder.Services.AddSingleton<ShutdownSignal>();
 builder.Services.AddHostedService<GracefulShutdownService>();
@@ -229,9 +229,9 @@ var app = builder.Build();
 
 var startupLogger = app.Services.GetRequiredService<ILogger<Program>>();
 MediatorLog.CorrelationConfigResolved(startupLogger,
-    correlationOpts.MtFieldTag,
-    correlationOpts.MxElementName,
-    correlationOpts.ResolvedCaptureMtFieldTag,
+    string.Join(", ", correlationOpts.ResolvedInjectMtFieldTags),
+    string.Join(", ", correlationOpts.ResolvedInjectMxElementNames),
+    string.Join(", ", correlationOpts.ResolvedCaptureMtFieldTags),
     string.Join(", ", correlationOpts.ResolvedCaptureMxElementNames));
 
 if (app.Environment.IsDevelopment())

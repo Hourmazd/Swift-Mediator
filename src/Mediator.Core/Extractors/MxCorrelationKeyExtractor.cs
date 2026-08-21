@@ -46,10 +46,8 @@ public sealed class MxCorrelationKeyExtractor : ICorrelationKeyExtractor
                 switch (reader.NodeType)
                 {
                     case XmlNodeType.Element:
-                        if (!reader.IsEmptyElement)
-                            ancestors.Push(reader.LocalName);
-
-                        if (reader.LocalName == _elementName && !IsExcluded(ancestors))
+                        var isEmpty = reader.IsEmptyElement;
+                        if (reader.LocalName == _elementName && !isEmpty && !IsExcluded(ancestors))
                         {
                             string candidate = reader.ReadElementContentAsString();
                             if (!string.IsNullOrWhiteSpace(candidate))
@@ -57,6 +55,11 @@ public sealed class MxCorrelationKeyExtractor : ICorrelationKeyExtractor
                                 key = candidate.Trim().ToLowerInvariant();
                                 return true;
                             }
+                            // empty value: ReadElementContentAsString consumed EndElement; don't push
+                        }
+                        else if (!isEmpty)
+                        {
+                            ancestors.Push(reader.LocalName);
                         }
                         break;
 

@@ -4,27 +4,49 @@ public sealed class CorrelationOptions
 {
     public const string Section = "Correlation";
 
-    public string MtFieldTag { get; set; } = "121";
-    public string MxElementName { get; set; } = "UETR";
+    public string InjectMtFieldTags { get; set; } = "121";
+    public string InjectMxElementNames { get; set; } = "UETR";
 
-    public string? CaptureMtFieldTag { get; set; }
-    public string[] CaptureMxElementNames { get; set; } = [];
-    public string? CaptureMxElementNamesCsv { get; set; }
+    public string CaptureMtFieldTags { get; set; } = "";
+    public string CaptureMxElementNames { get; set; } = "";
 
-    public string ResolvedCaptureMtFieldTag => CaptureMtFieldTag ?? MtFieldTag;
+    public IReadOnlyList<string> ResolvedInjectMtFieldTags
+    {
+        get
+        {
+            var tags = InjectMtFieldTags
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            return tags.Length > 0 ? tags : ["121"];
+        }
+    }
+
+    public IReadOnlyList<string> ResolvedInjectMxElementNames
+    {
+        get
+        {
+            var names = InjectMxElementNames
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            return names.Length > 0 ? names : ["UETR"];
+        }
+    }
+
+    public IReadOnlyList<string> ResolvedCaptureMtFieldTags
+    {
+        get
+        {
+            var tags = CaptureMtFieldTags
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            return tags.Length > 0 ? tags : ResolvedInjectMtFieldTags;
+        }
+    }
 
     public IReadOnlyList<string> ResolvedCaptureMxElementNames
     {
         get
         {
-            var fromCsv = (CaptureMxElementNamesCsv ?? string.Empty)
+            var names = CaptureMxElementNames
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            var merged = CaptureMxElementNames
-                .Concat(fromCsv)
-                .Where(s => !string.IsNullOrWhiteSpace(s))
-                .Distinct(StringComparer.Ordinal)
-                .ToArray();
-            return merged.Length > 0 ? merged : [MxElementName];
+            return names.Length > 0 ? names : ResolvedInjectMxElementNames;
         }
     }
 }

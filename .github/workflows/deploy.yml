@@ -77,7 +77,7 @@ jobs:
       VM_HOST: ${{ vars.VM_HOST }}
       VM_USER: ${{ vars.VM_USER }}
       DEPLOY_DIR: /opt/swift-mediator
-      CORR_FIELD_TAG: ${{ vars.CORRELATION_MT_FIELD_TAG || '121' }}
+      CORR_FIELD_TAG: ${{ vars.CORRELATION_INJECT_MT_FIELD_TAGS || '121' }}
 
     steps:
       - uses: actions/checkout@v4
@@ -152,8 +152,10 @@ jobs:
           IBM_MQ_CAPTURE_SESSION_COUNT=${{ vars.IBM_MQ_CAPTURE_SESSION_COUNT || '2' }}
           IBM_MQ_INJECT_POOL_SIZE=${{ vars.IBM_MQ_INJECT_POOL_SIZE || '4' }}
           IBM_MQ_CAPTURE_WAIT_INTERVAL_MS=${{ vars.IBM_MQ_CAPTURE_WAIT_INTERVAL_MS || '5000' }}
-          CORRELATION_MT_FIELD_TAG=${{ vars.CORRELATION_MT_FIELD_TAG || '108' }}
-          CORRELATION_MX_ELEMENT_NAME=${{ vars.CORRELATION_MX_ELEMENT_NAME || 'UETR' }}
+          CORRELATION_INJECT_MT_FIELD_TAGS=${{ vars.CORRELATION_INJECT_MT_FIELD_TAGS || '121' }}
+          CORRELATION_INJECT_MX_ELEMENT_NAMES=${{ vars.CORRELATION_INJECT_MX_ELEMENT_NAMES || 'UETR' }}
+          CORRELATION_CAPTURE_MT_FIELD_TAGS=${{ vars.CORRELATION_CAPTURE_MT_FIELD_TAGS || '' }}
+          CORRELATION_CAPTURE_MX_ELEMENT_NAMES=${{ vars.CORRELATION_CAPTURE_MX_ELEMENT_NAMES || '' }}
           LOG_LEVEL=${{ vars.LOG_LEVEL || 'Warning' }}
           LOG_LEVEL_MEDIATOR=${{ vars.LOG_LEVEL_MEDIATOR || 'Warning' }}
           ENVIRONMENT_NAME=${{ matrix.environment }}

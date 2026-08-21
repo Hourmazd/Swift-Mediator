@@ -43,8 +43,8 @@ internal static partial class MediatorLog
     [LoggerMessage(13, LogLevel.Debug, "Capture key extracted: {Key}, format: {Format}")]
     internal static partial void CaptureKeyExtracted(ILogger logger, string key, string format);
 
-    [LoggerMessage(14, LogLevel.Information, "Correlation config — inject: Mt={MtFieldTag} Mx={MxElementName} | capture: Mt={CaptureMtFieldTag} Mx=[{CaptureMxElementNames}]")]
-    internal static partial void CorrelationConfigResolved(ILogger logger, string mtFieldTag, string mxElementName, string captureMtFieldTag, string captureMxElementNames);
+    [LoggerMessage(14, LogLevel.Information, "Correlation config — inject: Mt=[{InjectMtFieldTags}] Mx=[{InjectMxElementNames}] | capture: Mt=[{CaptureMtFieldTags}] Mx=[{CaptureMxElementNames}]")]
+    internal static partial void CorrelationConfigResolved(ILogger logger, string injectMtFieldTags, string injectMxElementNames, string captureMtFieldTags, string captureMxElementNames);
 
     [LoggerMessage(15, LogLevel.Warning, "Inject format mismatch: caller declared '{DeclaredFormat}' but payload appears to be XML — extraction succeeded via XML path")]
     internal static partial void InjectFormatMismatch(ILogger logger, string declaredFormat);
