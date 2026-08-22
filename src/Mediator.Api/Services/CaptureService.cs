@@ -1,3 +1,4 @@
+using System.Text;
 using System.Threading.Channels;
 using Mediator.Api.Observability;
 using Mediator.Api.Options;
@@ -91,6 +92,10 @@ public sealed class CaptureService : BackgroundService
 
     private Task OnCaptured(BusMessage msg, CancellationToken ct)
     {
+        if (_logger.IsEnabled(LogLevel.Debug))
+            MediatorLog.CaptureRawBody(_logger, msg.Format.ToString(), msg.Body.Length,
+                Encoding.UTF8.GetString(msg.Body.Span));
+
         if (!_keyExtractor.TryExtract(msg.Body.Span, msg.Format, out var key))
         {
             _metrics.CaptureExtractionFailed.Add(1);

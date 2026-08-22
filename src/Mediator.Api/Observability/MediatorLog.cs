@@ -48,4 +48,7 @@ internal static partial class MediatorLog
 
     [LoggerMessage(15, LogLevel.Warning, "Inject format mismatch: caller declared '{DeclaredFormat}' but payload appears to be XML — extraction succeeded via XML path")]
     internal static partial void InjectFormatMismatch(ILogger logger, string declaredFormat);
+
+    [LoggerMessage(16, LogLevel.Debug, "Captured raw body (format: {Format}, {BodyBytes} bytes): {Body}")]
+    internal static partial void CaptureRawBody(ILogger logger, string format, int bodyBytes, string body);
 }
