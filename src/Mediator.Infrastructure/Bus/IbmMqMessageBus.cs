@@ -239,7 +239,7 @@ public sealed class IbmMqMessageBus : IMessageBus
             {
                 var queueName = q;
                 var sessionIndex = i;
-                var t = new Thread(() => PollSync(queueName, relay.Writer, cancellationToken))
+                var t = new Thread(() => PollSync(queueName, sessionIndex, relay.Writer, cancellationToken))
                 {
                     IsBackground = true,
                     Name = $"mq-poll-{queueName}-{sessionIndex}",
@@ -266,7 +266,7 @@ public sealed class IbmMqMessageBus : IMessageBus
 
     // Runs on a dedicated OS thread (IsBackground=true). Each invocation owns its own
     // MQQueueManager and TCP channel, so its blocking Get never contends with inject or other sessions.
-    private void PollSync(string queueName, ChannelWriter<ReadOnlyMemory<byte>> writer, CancellationToken ct)
+    private void PollSync(string queueName, int sessionId, ChannelWriter<ReadOnlyMemory<byte>> writer, CancellationToken ct)
     {
         var gmo = new MQGetMessageOptions
         {
@@ -274,15 +274,19 @@ public sealed class IbmMqMessageBus : IMessageBus
             WaitInterval = _captureWaitIntervalMs,
         };
 
+        int reconnectCount = 0;
+
         while (!ct.IsCancellationRequested)
         {
             MQQueueManager? qm = null;
             MQQueue? queue = null;
+            var sessionStart = DateTime.UtcNow;
+            int msgCount = 0;
             try
             {
                 qm    = new MQQueueManager(_queueManagerName, BuildProps());
                 queue = qm.AccessQueue(queueName, MQC.MQOO_INPUT_SHARED | MQC.MQOO_FAIL_IF_QUIESCING);
-                InfrastructureLog.IbmMqPollSessionStarted(_logger, queueName);
+                InfrastructureLog.IbmMqPollSessionUp(_logger, queueName, _queueManagerName, _channel, sessionId, reconnectCount);
 
                 while (!ct.IsCancellationRequested)
                 {
@@ -301,6 +305,7 @@ public sealed class IbmMqMessageBus : IMessageBus
                     var mqFormat = msg.Format?.TrimEnd() ?? string.Empty;
                     var data = new byte[msg.MessageLength];
                     msg.ReadFully(ref data);
+                    msgCount++;
                     InfrastructureLog.IbmMqMessageReceived(_logger, mqFormat, queueName);
 
                     if (_logger.IsEnabled(LogLevel.Debug))
@@ -314,9 +319,14 @@ public sealed class IbmMqMessageBus : IMessageBus
                 }
             }
             catch (OperationCanceledException) { return; }
-            catch (MQException) when (!ct.IsCancellationRequested)
+            catch (MQException mqe) when (!ct.IsCancellationRequested)
             {
-                InfrastructureLog.IbmMqPollSessionLost(_logger, queueName);
+                var uptimeSec = (int)(DateTime.UtcNow - sessionStart).TotalSeconds;
+                InfrastructureLog.IbmMqPollSessionLost(
+                    _logger, queueName, _queueManagerName, _channel, sessionId,
+                    mqe.ReasonCode, ReasonName(mqe.ReasonCode), mqe.CompletionCode,
+                    uptimeSec, msgCount, reconnectCount);
+                reconnectCount++;
                 Thread.Sleep(2_000);
             }
             finally
@@ -326,6 +336,18 @@ public sealed class IbmMqMessageBus : IMessageBus
             }
         }
     }
+
+    private static string ReasonName(int code) => code switch
+    {
+        2009 => "CONNECTION_BROKEN",
+        2016 => "GET_INHIBITED",
+        2033 => "NO_MSG_AVAILABLE",
+        2035 => "NOT_AUTHORIZED",
+        2059 => "Q_MGR_NOT_AVAILABLE",
+        2161 => "Q_MGR_QUIESCING",
+        2537 => "CHANNEL_NOT_AVAILABLE",
+        _    => $"MQRC_{code}",
+    };
 
     private Hashtable BuildProps() => new()
     {
