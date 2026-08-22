@@ -270,7 +270,7 @@ public sealed class IbmMqMessageBus : IMessageBus
     {
         var gmo = new MQGetMessageOptions
         {
-            Options      = MQC.MQGMO_WAIT | MQC.MQGMO_FAIL_IF_QUIESCING | MQC.MQGMO_NO_SYNCPOINT | MQC.MQGMO_CONVERT,
+            Options      = MQC.MQGMO_WAIT | MQC.MQGMO_FAIL_IF_QUIESCING | MQC.MQGMO_NO_SYNCPOINT,
             WaitInterval = _captureWaitIntervalMs,
         };
 
@@ -282,6 +282,8 @@ public sealed class IbmMqMessageBus : IMessageBus
             MQQueue? queue = null;
             var sessionStart = DateTime.UtcNow;
             int msgCount = 0;
+            string lastWarnMsgId = string.Empty;
+            int poisonCount = 0;
             try
             {
                 qm    = new MQQueueManager(_queueManagerName, BuildProps());
@@ -297,6 +299,19 @@ public sealed class IbmMqMessageBus : IMessageBus
                     }
                     catch (MQException e) when (e.ReasonCode == MQC.MQRC_NO_MSG_AVAILABLE)
                     {
+                        continue;
+                    }
+                    catch (MQException e) when (e.CompletionCode == MQC.MQCC_WARNING)
+                    {
+                        // Connection is healthy — MQ returned a warning, not a failure.
+                        // Guard against the same message looping if the Get did not consume it.
+                        var thisMsgId = Convert.ToHexString(msg.MessageId);
+                        if (thisMsgId != lastWarnMsgId) { lastWarnMsgId = thisMsgId; poisonCount = 0; }
+                        poisonCount++;
+                        if (poisonCount >= 3)
+                            InfrastructureLog.IbmMqPoisonMessageSkipped(_logger, queueName, thisMsgId, poisonCount, e.ReasonCode, ReasonName(e.ReasonCode));
+                        else
+                            InfrastructureLog.IbmMqConversionWarning(_logger, queueName, e.ReasonCode, ReasonName(e.ReasonCode));
                         continue;
                     }
 
@@ -344,6 +359,9 @@ public sealed class IbmMqMessageBus : IMessageBus
         2033 => "NO_MSG_AVAILABLE",
         2035 => "NOT_AUTHORIZED",
         2059 => "Q_MGR_NOT_AVAILABLE",
+        2079 => "TRUNCATED_MSG_ACCEPTED",
+        2110 => "FORMAT_ERROR",
+        2119 => "NOT_CONVERTED",
         2161 => "Q_MGR_QUIESCING",
         2537 => "CHANNEL_NOT_AVAILABLE",
         _    => $"MQRC_{code}",
