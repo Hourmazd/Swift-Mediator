@@ -171,13 +171,21 @@ var correlationOpts = builder.Configuration.GetSection(CorrelationOptions.Sectio
 
 var injectExtractor = new CompositeCorrelationKeyExtractor(
     correlationOpts.ResolvedInjectMxElementNames
-        .Select(name => (ICorrelationKeyExtractor)new MxCorrelationKeyExtractor(name))
+        .SelectMany(name => new ICorrelationKeyExtractor[]
+        {
+            new MxCorrelationKeyExtractor(name),
+            new RawTextCorrelationKeyExtractor(name),
+        })
         .Concat(correlationOpts.ResolvedInjectMtFieldTags
             .Select(tag => (ICorrelationKeyExtractor)new MtCorrelationKeyExtractor(tag))));
 builder.Services.AddSingleton<IInjectKeyExtractor>(injectExtractor);
 
 var captureExtractors = correlationOpts.ResolvedCaptureMxElementNames
-    .Select(name => (ICorrelationKeyExtractor)new MxCorrelationKeyExtractor(name))
+    .SelectMany(name => new ICorrelationKeyExtractor[]
+    {
+        new MxCorrelationKeyExtractor(name),
+        new RawTextCorrelationKeyExtractor(name),
+    })
     .Concat(correlationOpts.ResolvedCaptureMtFieldTags
         .Select(tag => (ICorrelationKeyExtractor)new MtCorrelationKeyExtractor(tag)));
 builder.Services.AddSingleton<ICaptureKeyExtractor>(new CompositeCorrelationKeyExtractor(captureExtractors));
