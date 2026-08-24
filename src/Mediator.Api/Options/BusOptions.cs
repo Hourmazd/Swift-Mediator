@@ -85,6 +85,11 @@ public sealed class KafkaOptions
     // Consumer: how often stored offsets are committed to the broker.
     [Range(100, 60_000)]
     public int AutoCommitIntervalMs { get; set; } = 1_000;
+
+    // Consumer: "latest" starts from the tail (production default); "earliest" replays from the
+    // last committed offset (or topic start if no committed offset exists). Use "earliest" with a
+    // fresh group.id when debugging to confirm the topic has data.
+    public string AutoOffsetReset { get; set; } = "latest";
 }
 
 public enum BusProvider

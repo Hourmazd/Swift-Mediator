@@ -132,6 +132,7 @@ jobs:
           KAFKA_SESSION_TIMEOUT_MS=${{ vars.KAFKA_SESSION_TIMEOUT_MS || '30000' }}
           KAFKA_MAX_POLL_INTERVAL_MS=${{ vars.KAFKA_MAX_POLL_INTERVAL_MS || '300000' }}
           KAFKA_AUTO_COMMIT_INTERVAL_MS=${{ vars.KAFKA_AUTO_COMMIT_INTERVAL_MS || '1000' }}
+          KAFKA_AUTO_OFFSET_RESET=${{ vars.KAFKA_AUTO_OFFSET_RESET || 'latest' }}
           BACKPLANE_PROVIDER=${{ vars.BACKPLANE_PROVIDER || 'Redis' }}
           REDIS_CONNECTION_STRING=${{ vars.REDIS_CONNECTION_STRING || 'redis:6379,abortConnect=false,syncTimeout=5000,asyncTimeout=5000' }}
           BACKPLANE_CHANNEL=${{ vars.BACKPLANE_CHANNEL || 'mediator:completions' }}

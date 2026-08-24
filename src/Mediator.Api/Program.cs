@@ -113,6 +113,7 @@ if (captureProvider == BusProvider.Kafka)
             busOpts.Kafka.SessionTimeoutMs,
             busOpts.Kafka.MaxPollIntervalMs,
             busOpts.Kafka.AutoCommitIntervalMs,
+            busOpts.Kafka.AutoOffsetReset,
             channelCapacity: maxPending,
             sp.GetRequiredService<MediatorMetrics>(),
             sp.GetRequiredService<ILogger<KafkaCaptureBus>>()));
