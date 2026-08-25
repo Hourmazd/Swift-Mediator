@@ -86,7 +86,6 @@ public sealed partial class KafkaCaptureBus : ICaptureBus
             .SetErrorHandler((_, e) => LogConsumerError(_logger, e.Reason, e.IsFatal))
             .SetPartitionsAssignedHandler((_, partitions) =>
             {
-                _isReady = partitions.Count > 0;
                 if (_logger.IsEnabled(LogLevel.Information))
                 {
                     var label = string.Join(',', partitions.Select(p => $"{p.Topic}[{p.Partition.Value}]"));
@@ -95,7 +94,6 @@ public sealed partial class KafkaCaptureBus : ICaptureBus
             })
             .SetPartitionsRevokedHandler((_, partitions) =>
             {
-                _isReady = false;
                 if (_logger.IsEnabled(LogLevel.Warning))
                 {
                     var label = string.Join(',', partitions.Select(p => $"{p.Topic}[{p.Partition.Value}]"));
@@ -104,7 +102,6 @@ public sealed partial class KafkaCaptureBus : ICaptureBus
             })
             .SetPartitionsLostHandler((_, partitions) =>
             {
-                _isReady = false;
                 if (_logger.IsEnabled(LogLevel.Warning))
                 {
                     var label = string.Join(',', partitions.Select(p => $"{p.Topic}[{p.Partition.Value}]"));
@@ -124,6 +121,7 @@ public sealed partial class KafkaCaptureBus : ICaptureBus
             .Build();
 
         consumer.Subscribe(_topics);
+        _isReady = true;
         var topicsLabel = string.Join(',', _topics);
         LogConsumerStarted(_logger, topicsLabel, _consumerGroup);
 
