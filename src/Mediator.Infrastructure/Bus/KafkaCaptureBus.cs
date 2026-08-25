@@ -21,11 +21,17 @@ public sealed partial class KafkaCaptureBus : ICaptureBus
     private readonly int _channelCapacity;
     private readonly MediatorMetrics _metrics;
     private readonly ILogger<KafkaCaptureBus> _logger;
-    private volatile bool _isReady;
+    private long _lastProgressTicks = Environment.TickCount64;
+    private const long ReadinessThresholdMs = 10_000;
     private int _disposed;
 
     public IReadOnlyList<string> CaptureDestinations => _topics;
-    public bool IsReady => _isReady;
+
+    // Ready as long as the poll loop has made progress within the threshold window.
+    // A 2 s reconnect delay is invisible here; only a sustained outage (≥10 s) flips false.
+    public bool IsReady =>
+        Volatile.Read(ref _disposed) == 0 &&
+        Environment.TickCount64 - Volatile.Read(ref _lastProgressTicks) < ReadinessThresholdMs;
 
     public KafkaCaptureBus(
         string bootstrapServers,
@@ -125,7 +131,6 @@ public sealed partial class KafkaCaptureBus : ICaptureBus
                         .Build();
 
                     consumer.Subscribe(_topics);
-                    _isReady = true;
                     var topicsLabel = string.Join(',', _topics);
                     LogConsumerStarted(_logger, topicsLabel, _consumerGroup);
 
@@ -135,6 +140,7 @@ public sealed partial class KafkaCaptureBus : ICaptureBus
                         try
                         {
                             result = consumer.Consume(100);
+                            Volatile.Write(ref _lastProgressTicks, Environment.TickCount64);
                         }
                         catch (ConsumeException ex) when (!cancellationToken.IsCancellationRequested)
                         {
@@ -166,17 +172,12 @@ public sealed partial class KafkaCaptureBus : ICaptureBus
                 {
                     // Unexpected consumer error (e.g. broker disconnect surfaced as
                     // non-ConsumeException). Log, wait, then recreate the consumer.
-                    _isReady = false;
                     LogConsumerUnexpectedExit(_logger, ex);
                     try
                     {
                         await Task.Delay(2_000, cancellationToken).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException) { return; }
-                }
-                finally
-                {
-                    _isReady = false;
                 }
             }
         }
@@ -201,10 +202,7 @@ public sealed partial class KafkaCaptureBus : ICaptureBus
 
     public ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
-            return ValueTask.CompletedTask;
-
-        _isReady = false;
+        Interlocked.Exchange(ref _disposed, 1);
         return ValueTask.CompletedTask;
     }
 

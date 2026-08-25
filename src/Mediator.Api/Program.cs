@@ -315,10 +315,10 @@ app.MapPost("/v1/messages", async (
             statusCode: StatusCodes.Status503ServiceUnavailable);
     }
 
-    if (!injectBus.IsReady || !captureBus.IsReady || !backplane.IsReady)
+    if (!injectBus.IsReady || !backplane.IsReady)
     {
         metrics.RequestsRejected.Add(1, new KeyValuePair<string, object?>("reason", "bus_unavailable"));
-        MediatorLog.RejectedBusUnavailable(logger);
+        MediatorLog.RejectedBusUnavailable(logger, injectBus.IsReady, captureBus.IsReady, backplane.IsReady);
         return Results.Problem(
             detail: "Bus or backplane unavailable.",
             statusCode: StatusCodes.Status503ServiceUnavailable);

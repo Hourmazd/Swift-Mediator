@@ -25,8 +25,8 @@ internal static partial class MediatorLog
     [LoggerMessage(7, LogLevel.Warning, "Request rejected — server is shutting down")]
     internal static partial void RejectedShuttingDown(ILogger logger);
 
-    [LoggerMessage(8, LogLevel.Warning, "Request rejected — bus or backplane unavailable")]
-    internal static partial void RejectedBusUnavailable(ILogger logger);
+    [LoggerMessage(8, LogLevel.Warning, "Request rejected — bus or backplane unavailable (inject={InjectReady}, capture={CaptureReady}, backplane={BackplaneReady})")]
+    internal static partial void RejectedBusUnavailable(ILogger logger, bool injectReady, bool captureReady, bool backplaneReady);
 
     [LoggerMessage(9, LogLevel.Warning, "Request rejected — server saturated ({PendingCount} in-flight)")]
     internal static partial void RejectedSaturated(ILogger logger, int pendingCount);
