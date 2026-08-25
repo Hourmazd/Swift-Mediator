@@ -83,6 +83,7 @@ if (injectProvider == BusProvider.IbmMq || captureProvider == BusProvider.IbmMq)
             busOpts.InjectQueueFor(MessageFormat.Mx),
             busOpts.ParsedCaptureQueues,
             ibmOpts.CaptureSessionCount, ibmOpts.InjectPoolSize, ibmOpts.CaptureWaitIntervalMs,
+            usedForInject: injectProvider == BusProvider.IbmMq,
             sp.GetRequiredService<MediatorMetrics>(),
             sp.GetRequiredService<ILogger<IbmMqMessageBus>>()));
     builder.Services.AddHostedService<IbmMqBusInitializer>();

@@ -29,6 +29,7 @@ public sealed class IbmMqMessageBus : IMessageBus
 
     // When both inject queues are the same string we use a single pool to avoid doubling
     // connections. When they differ we maintain two independent pools, one per format.
+    private readonly bool _usedForInject;
     private readonly bool _sharedInjectQueue;
     private readonly Channel<MQInjectSlot> _mtInjectPool;
     private readonly Channel<MQInjectSlot> _mxInjectPool;
@@ -47,9 +48,10 @@ public sealed class IbmMqMessageBus : IMessageBus
     public IReadOnlyList<string> CaptureDestinations => _captureQueues;
 
     public bool IsReady =>
-        _sharedInjectQueue
-            ? Volatile.Read(ref _activeMtSlotCount) > 0
-            : Volatile.Read(ref _activeMtSlotCount) > 0 && Volatile.Read(ref _activeMxSlotCount) > 0;
+        !_usedForInject || (
+            _sharedInjectQueue
+                ? Volatile.Read(ref _activeMtSlotCount) > 0
+                : Volatile.Read(ref _activeMtSlotCount) > 0 && Volatile.Read(ref _activeMxSlotCount) > 0);
 
     public IbmMqMessageBus(
         string host, int port, string channel, string queueManager,
@@ -57,6 +59,7 @@ public sealed class IbmMqMessageBus : IMessageBus
         string mtInjectQueue, string mxInjectQueue,
         IReadOnlyList<string> captureQueues,
         int captureSessionCount, int injectPoolSize, int captureWaitIntervalMs,
+        bool usedForInject,
         MediatorMetrics metrics, ILogger<IbmMqMessageBus> logger)
     {
         _host = host;
@@ -71,15 +74,19 @@ public sealed class IbmMqMessageBus : IMessageBus
         _captureSessionCount = captureSessionCount;
         _injectPoolSize = injectPoolSize;
         _captureWaitIntervalMs = captureWaitIntervalMs;
+        _usedForInject = usedForInject;
         _metrics = metrics;
         _logger = logger;
         _sharedInjectQueue = mtInjectQueue == mxInjectQueue;
-        _mtInjectPool = Channel.CreateBounded<MQInjectSlot>(injectPoolSize);
-        _mxInjectPool = Channel.CreateBounded<MQInjectSlot>(injectPoolSize);
+        _mtInjectPool = Channel.CreateBounded<MQInjectSlot>(Math.Max(1, injectPoolSize));
+        _mxInjectPool = Channel.CreateBounded<MQInjectSlot>(Math.Max(1, injectPoolSize));
     }
 
     public Task InitializeAsync(CancellationToken cancellationToken)
     {
+        if (!_usedForInject)
+            return Task.CompletedTask;
+
         for (int i = 0; i < _injectPoolSize; i++)
         {
             var mtSlot = TryCreateInjectSlot(_mtInjectQueueName);
