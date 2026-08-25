@@ -19,7 +19,7 @@ public sealed class RawTextCorrelationKeyExtractor : ICorrelationKeyExtractor
     public bool TryExtract(ReadOnlySpan<byte> message, MessageFormat format, [NotNullWhen(true)] out string? key)
     {
         key = null;
-        if (message.IsEmpty || format != MessageFormat.Mx) return false;
+        if (message.IsEmpty) return false;
 
         int valueStart = FindValueStart(message);
         if (valueStart < 0) return false;

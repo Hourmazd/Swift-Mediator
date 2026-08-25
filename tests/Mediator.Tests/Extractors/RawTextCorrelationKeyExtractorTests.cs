@@ -117,10 +117,23 @@ public sealed class RawTextCorrelationKeyExtractorTests
     }
 
     [Fact]
-    public void TryExtract_MtFormat_ReturnsFalse()
+    public void TryExtract_MtFormatWithXmlBody_ReturnsKey()
     {
+        // Format-agnostic: CGI Kafka responses are JSON-sniffed as Mt but contain literal XML tags.
         var xml = $"<Root><BizMsgIdr>{SampleKey}</BizMsgIdr></Root>";
-        _sut.TryExtract(Bytes(xml), MessageFormat.Mt, out _).Should().BeFalse();
+        _sut.TryExtract(Bytes(xml), MessageFormat.Mt, out var key).Should().BeTrue();
+        key.Should().Be(SampleKey);
+    }
+
+    [Fact]
+    public void TryExtract_JsonWrappedXml_MtFormat_ReturnsKey()
+    {
+        // CGI outbound Kafka response: JSON body containing XML with the element literally in the bytes.
+        var json = $$$"""
+            {"msgAsSentId":12345,"fullMsgData":"<?xml version='1.0'?><Root><BizMsgIdr>{{{SampleKey}}}</BizMsgIdr></Root>"}
+            """;
+        _sut.TryExtract(Bytes(json), MessageFormat.Mt, out var key).Should().BeTrue();
+        key.Should().Be(SampleKey);
     }
 
     [Fact]
