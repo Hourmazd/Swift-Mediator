@@ -9,10 +9,12 @@ namespace Mediator.Infrastructure.Bus;
 
 public sealed partial class KafkaInjectBus : IInjectBus
 {
-    private readonly IProducer<Null, byte[]> _producer;
+    private readonly ProducerConfig _config;
     private readonly string _topic;
     private readonly MediatorMetrics _metrics;
     private readonly ILogger<KafkaInjectBus> _logger;
+    private readonly CancellationTokenSource _cts = new();
+    private volatile IProducer<Null, byte[]> _producer;
     private volatile bool _isReady;
     private int _disposed;
 
@@ -33,7 +35,7 @@ public sealed partial class KafkaInjectBus : IInjectBus
         _metrics = metrics;
         _logger = logger;
 
-        var config = new ProducerConfig
+        _config = new ProducerConfig
         {
             BootstrapServers = bootstrapServers,
             Acks = acks switch
@@ -43,7 +45,6 @@ public sealed partial class KafkaInjectBus : IInjectBus
                 "0"           => Acks.None,
                 _             => Acks.All,
             },
-            // Idempotence prevents duplicates on retry; requires Acks.All.
             EnableIdempotence = true,
             LingerMs = lingerMs,
             BatchSize = batchSize,
@@ -57,13 +58,19 @@ public sealed partial class KafkaInjectBus : IInjectBus
             },
         };
 
-        _producer = new ProducerBuilder<Null, byte[]>(config)
-            .SetErrorHandler((_, e) =>
+        _producer = BuildProducer();
+        _isReady = true;
+    }
+
+    private IProducer<Null, byte[]> BuildProducer() =>
+        new ProducerBuilder<Null, byte[]>(_config)
+            .SetErrorHandler((prod, e) =>
             {
                 if (e.IsFatal)
                 {
                     _isReady = false;
                     LogProducerFatalError(_logger, e.Reason);
+                    _ = Task.Run(RecoverProducerAsync);
                 }
                 else
                 {
@@ -72,7 +79,41 @@ public sealed partial class KafkaInjectBus : IInjectBus
             })
             .Build();
 
-        _isReady = true;
+    private async Task RecoverProducerAsync()
+    {
+        while (!_cts.Token.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(2_000, _cts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { return; }
+
+            if (Volatile.Read(ref _disposed) != 0) return;
+
+            try
+            {
+                var newProducer = BuildProducer();
+
+                if (Volatile.Read(ref _disposed) != 0)
+                {
+                    try { newProducer.Flush(TimeSpan.FromSeconds(1)); } catch { }
+                    newProducer.Dispose();
+                    return;
+                }
+
+                var old = Interlocked.Exchange(ref _producer, newProducer);
+                _isReady = true;
+                LogProducerRecovered(_logger);
+                try { old.Flush(TimeSpan.FromSeconds(2)); } catch { }
+                old.Dispose();
+                return;
+            }
+            catch (Exception ex)
+            {
+                LogProducerError(_logger, ex.Message);
+            }
+        }
     }
 
     public async ValueTask PublishAsync(BusMessage message, CancellationToken cancellationToken = default)
@@ -93,14 +134,18 @@ public sealed partial class KafkaInjectBus : IInjectBus
             return ValueTask.CompletedTask;
 
         _isReady = false;
-        // Flush outstanding messages before disposal (up to 5 s).
+        _cts.Cancel();
         _producer.Flush(TimeSpan.FromSeconds(5));
         _producer.Dispose();
+        _cts.Dispose();
         return ValueTask.CompletedTask;
     }
 
     [LoggerMessage(Level = LogLevel.Critical, Message = "Kafka producer fatal error: {Reason}")]
     private static partial void LogProducerFatalError(ILogger logger, string reason);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Kafka producer recovered after fatal error")]
+    private static partial void LogProducerRecovered(ILogger logger);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Kafka producer error: {Reason}")]
     private static partial void LogProducerError(ILogger logger, string reason);
