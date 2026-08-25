@@ -126,6 +126,8 @@ public sealed partial class KafkaInjectBus : IInjectBus
 
         if (dr.Status == PersistenceStatus.NotPersisted)
             LogMessageNotPersisted(_logger, _topic, dr.Message.Value.Length);
+        else if (_logger.IsEnabled(LogLevel.Debug))
+            LogMessagePublished(_logger, _topic, dr.Message.Value.Length, dr.Offset.Value);
     }
 
     public ValueTask DisposeAsync()
@@ -149,6 +151,9 @@ public sealed partial class KafkaInjectBus : IInjectBus
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Kafka producer error: {Reason}")]
     private static partial void LogProducerError(ILogger logger, string reason);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Kafka message published to {Topic} ({Bytes} bytes) at offset {Offset}")]
+    private static partial void LogMessagePublished(ILogger logger, string topic, int bytes, long offset);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Kafka message not persisted on topic {Topic} ({Bytes} bytes)")]
     private static partial void LogMessageNotPersisted(ILogger logger, string topic, int bytes);
