@@ -42,6 +42,7 @@ public sealed class IbmMqBusTests : IAsyncLifetime
             DefaultUserId, DefaultPassword,
             InjectQueue, InjectQueue, [CaptureQueue],
             captureSessionCount: 2, injectPoolSize: 2, captureWaitIntervalMs: 2_000,
+            usedForInject: true,
             _metrics, NullLogger<IbmMqMessageBus>.Instance);
         await _bus.InitializeAsync(CancellationToken.None).ConfigureAwait(false);
 
@@ -143,6 +144,7 @@ public sealed class IbmMqBusTests : IAsyncLifetime
             DefaultUserId, DefaultPassword,
             InjectQueue, MxInjectQueue, [CaptureQueue],
             captureSessionCount: 1, injectPoolSize: 1, captureWaitIntervalMs: 2_000,
+            usedForInject: true,
             _metrics!, NullLogger<IbmMqMessageBus>.Instance);
         await bus.InitializeAsync(CancellationToken.None);
 

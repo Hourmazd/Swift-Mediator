@@ -41,6 +41,7 @@ public sealed class IbmMqMessageBus : IMessageBus
     private int _disposed;
 
     public IReadOnlyList<string> InjectDestinations =>
+        !_usedForInject ? [] :
         _mtInjectQueueName == _mxInjectQueueName
             ? [_mtInjectQueueName]
             : [_mtInjectQueueName, _mxInjectQueueName];
@@ -126,6 +127,9 @@ public sealed class IbmMqMessageBus : IMessageBus
 
     public async ValueTask PublishAsync(BusMessage message, CancellationToken cancellationToken = default)
     {
+        if (!_usedForInject)
+            throw new InvalidOperationException("IBM MQ bus is not configured for inject.");
+
         var isMt = _sharedInjectQueue || message.Format == MessageFormat.Mt;
         var pool = isMt ? _mtInjectPool : _mxInjectPool;
         var queueName = isMt ? _mtInjectQueueName : _mxInjectQueueName;
