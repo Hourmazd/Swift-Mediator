@@ -15,5 +15,8 @@ data:
   Mediator__DefaultTimeoutMs: "30000"
   Mediator__MaxTimeoutMs: "60000"
   Mediator__MaxPendingRequests: "50000"
+  ResponseScheduling__Enabled: "false"
+  ResponseScheduling__MinPaceMs: "0"
+  ResponseScheduling__MaxPaceMs: "0"
   # Redis connection string (non-sensitive part) — set the password in the Secret.
   # Backplane__ConnectionString is kept in the Secret alongside Bus__ConnectionString.

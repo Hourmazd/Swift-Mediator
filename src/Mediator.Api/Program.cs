@@ -11,6 +11,7 @@ using Mediator.Core.Correlator;
 using Mediator.Core.Domain;
 using Mediator.Core.Extractors;
 using Mediator.Core.Observability;
+using Mediator.Core.Scheduling;
 using Mediator.Infrastructure.Backplane;
 using Mediator.Infrastructure.Bus;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
@@ -47,6 +48,22 @@ builder.Services.AddOptions<BusOptions>()
     .BindConfiguration(BusOptions.Section)
     .ValidateDataAnnotations()
     .ValidateOnStart();
+
+var schedulingOpts = builder.Configuration
+    .GetSection(ResponseSchedulingOptions.Section)
+    .Get<ResponseSchedulingOptions>() ?? new ResponseSchedulingOptions();
+
+builder.Services.AddOptions<ResponseSchedulingOptions>()
+    .BindConfiguration(ResponseSchedulingOptions.Section)
+    .ValidateDataAnnotations()
+    .Validate(o => !o.Enabled || o.MaxPaceMs >= o.MinPaceMs,
+        "ResponseScheduling:MaxPaceMs must be >= MinPaceMs when enabled")
+    .ValidateOnStart();
+
+builder.Services.AddSingleton<IResponseScheduler>(
+    schedulingOpts is { Enabled: true }
+        ? new ResponseScheduler(schedulingOpts.MinPaceMs, schedulingOpts.MaxPaceMs)
+        : NoOpResponseScheduler.Instance);
 
 builder.Services.AddSingleton<IRequestReplyCorrelator, RequestReplyCorrelator>();
 builder.Services.AddSingleton<MediatorMetrics>();
@@ -266,6 +283,7 @@ app.MapPost("/v1/messages", async (
     ShutdownSignal shutdownSignal,
     MediatorMetrics metrics,
     IOptions<MediatorOptions> opts,
+    IResponseScheduler scheduler,
     ILogger<Program> logger,
     CancellationToken ct) =>
 {
@@ -352,6 +370,8 @@ app.MapPost("/v1/messages", async (
             .ConfigureAwait(false);
         var reply = await replyTask.ConfigureAwait(false);
         sw.Stop();
+
+        await scheduler.PaceAsync(ct).ConfigureAwait(false);
 
         metrics.RequestsSucceeded.Add(1);
         metrics.RequestLatencyMs.Record(sw.Elapsed.TotalMilliseconds,
