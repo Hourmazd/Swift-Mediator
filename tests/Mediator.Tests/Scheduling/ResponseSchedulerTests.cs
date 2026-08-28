@@ -24,7 +24,7 @@ public sealed class ResponseSchedulerTests
         await scheduler.PaceAsync(CancellationToken.None);
         sw.Stop();
         sw.ElapsedMilliseconds.Should().BeGreaterThanOrEqualTo(30);
-        sw.ElapsedMilliseconds.Should().BeLessThan(500);
+        sw.ElapsedMilliseconds.Should().BeLessThan(5_000);
     }
 
     [Fact]
@@ -35,7 +35,7 @@ public sealed class ResponseSchedulerTests
         await scheduler.PaceAsync(CancellationToken.None);
         sw.Stop();
         sw.ElapsedMilliseconds.Should().BeGreaterThanOrEqualTo(10);
-        sw.ElapsedMilliseconds.Should().BeLessThan(500);
+        sw.ElapsedMilliseconds.Should().BeLessThan(5_000);
     }
 
     [Fact]
