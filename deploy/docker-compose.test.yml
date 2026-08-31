@@ -16,6 +16,16 @@ services:
         condition: service_healthy
       mediator-5:
         condition: service_healthy
+      mediator-6:
+        condition: service_healthy
+      mediator-7:
+        condition: service_healthy
+      mediator-8:
+        condition: service_healthy
+      mediator-9:
+        condition: service_healthy
+      mediator-10:
+        condition: service_healthy
     restart: unless-stopped
 
   mediator-1: &mediator
@@ -97,6 +107,21 @@ services:
     <<: *mediator
 
   mediator-5:
+    <<: *mediator
+
+  mediator-6:
+    <<: *mediator
+
+  mediator-7:
+    <<: *mediator
+
+  mediator-8:
+    <<: *mediator
+
+  mediator-9:
+    <<: *mediator
+
+  mediator-10:
     <<: *mediator
 
   redis:

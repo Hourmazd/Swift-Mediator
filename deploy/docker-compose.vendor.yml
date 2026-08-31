@@ -12,6 +12,20 @@ services:
         condition: service_healthy
       mediator-3:
         condition: service_healthy
+      mediator-4:
+        condition: service_healthy
+      mediator-5:
+        condition: service_healthy
+      mediator-6:
+        condition: service_healthy
+      mediator-7:
+        condition: service_healthy
+      mediator-8:
+        condition: service_healthy
+      mediator-9:
+        condition: service_healthy
+      mediator-10:
+        condition: service_healthy
     restart: unless-stopped
 
   mediator-1: &mediator
@@ -21,7 +35,7 @@ services:
     environment:
       Mediator__DefaultTimeoutMs: "${MEDIATOR_DEFAULT_TIMEOUT_MS:-30000}"
       Mediator__MaxTimeoutMs: "${MEDIATOR_MAX_TIMEOUT_MS:-60000}"
-      Mediator__MaxPendingRequests: "${MEDIATOR_MAX_PENDING_REQUESTS:-10000}"
+      Mediator__MaxPendingRequests: "${MEDIATOR_MAX_PENDING_REQUESTS:-25000}"
       Mediator__ShutdownDrainTimeoutMs: "${MEDIATOR_SHUTDOWN_DRAIN_TIMEOUT_MS:-30000}"
       ResponseScheduling__Enabled: "${RESPONSE_SCHEDULING_ENABLED:-false}"
       ResponseScheduling__MinPaceMs: "${RESPONSE_SCHEDULING_MIN_PACE_MS:-0}"
@@ -92,6 +106,21 @@ services:
     <<: *mediator
 
   mediator-5:
+    <<: *mediator
+
+  mediator-6:
+    <<: *mediator
+
+  mediator-7:
+    <<: *mediator
+
+  mediator-8:
+    <<: *mediator
+
+  mediator-9:
+    <<: *mediator
+
+  mediator-10:
     <<: *mediator
 
   redis:
