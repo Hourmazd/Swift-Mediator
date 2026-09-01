@@ -48,6 +48,7 @@ services:
       Bus__MtInjectQueue: "${MT_INJECT_QUEUE:-}"
       Bus__MxInjectQueue: "${MX_INJECT_QUEUE:-}"
       Bus__CaptureQueue: "${CAPTURE_QUEUE:-mediator.capture}"
+      Bus__RabbitMqInjectPoolSize: "${RABBITMQ_INJECT_POOL_SIZE:-16}"
       Bus__Kafka__BootstrapServers: "${KAFKA_BOOTSTRAP_SERVERS:-localhost:9092}"
       Bus__Kafka__InjectTopic: "${KAFKA_INJECT_TOPIC:-mediator.inject}"
       Bus__Kafka__CaptureTopic: "${KAFKA_CAPTURE_TOPIC:-mediator.capture}"

@@ -86,6 +86,7 @@ if (injectProvider == BusProvider.RabbitMq || captureProvider == BusProvider.Rab
             busOpts.InjectQueueFor(MessageFormat.Mt),
             busOpts.InjectQueueFor(MessageFormat.Mx),
             busOpts.ParsedCaptureQueues,
+            busOpts.RabbitMqInjectPoolSize,
             sp.GetRequiredService<MediatorMetrics>(),
             sp.GetRequiredService<ILogger<RabbitMqMessageBus>>()));
     builder.Services.AddHostedService<RabbitMqBusInitializer>();

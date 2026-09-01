@@ -6,6 +6,7 @@ using Mediator.Infrastructure.Observability;
 using Microsoft.Extensions.Logging;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
+using System.Threading.Channels;
 
 namespace Mediator.Infrastructure.Bus;
 
@@ -15,12 +16,12 @@ public sealed class RabbitMqMessageBus : IMessageBus
     private readonly string _mtInjectQueue;
     private readonly string _mxInjectQueue;
     private readonly IReadOnlyList<string> _captureQueues;
+    private readonly int _injectPoolSize;
     private readonly MediatorMetrics _metrics;
     private readonly ILogger<RabbitMqMessageBus> _logger;
-    private readonly SemaphoreSlim _publishLock = new(1, 1);
 
     private IConnection? _connection;
-    private IChannel? _publishChannel;
+    private Channel<IChannel>? _publishPool;
     private volatile bool _isConnected;
 
     public IReadOnlyList<string> InjectDestinations =>
@@ -36,6 +37,7 @@ public sealed class RabbitMqMessageBus : IMessageBus
         string mtInjectQueue,
         string mxInjectQueue,
         IReadOnlyList<string> captureQueues,
+        int injectPoolSize,
         MediatorMetrics metrics,
         ILogger<RabbitMqMessageBus> logger)
     {
@@ -43,6 +45,7 @@ public sealed class RabbitMqMessageBus : IMessageBus
         _mtInjectQueue = mtInjectQueue;
         _mxInjectQueue = mxInjectQueue;
         _captureQueues = captureQueues;
+        _injectPoolSize = injectPoolSize;
         _metrics = metrics;
         _logger = logger;
     }
@@ -74,39 +77,54 @@ public sealed class RabbitMqMessageBus : IMessageBus
 
         _isConnected = true;
 
-        _publishChannel = await _connection.CreateChannelAsync(
+        // Declare queues once on a dedicated channel, then close it.
+        var declareChannel = await _connection.CreateChannelAsync(
             new CreateChannelOptions(
-                publisherConfirmationsEnabled: true,
-                publisherConfirmationTrackingEnabled: true),
+                publisherConfirmationsEnabled: false,
+                publisherConfirmationTrackingEnabled: false),
             cancellationToken).ConfigureAwait(false);
 
-        await _publishChannel.QueueDeclareAsync(
-            _mtInjectQueue, durable: true, exclusive: false, autoDelete: false,
-            arguments: null, noWait: false, passive: false,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
-
-        if (_mxInjectQueue != _mtInjectQueue)
-            await _publishChannel.QueueDeclareAsync(
-                _mxInjectQueue, durable: true, exclusive: false, autoDelete: false,
-                arguments: null, noWait: false, passive: false,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
-
-        foreach (var q in _captureQueues)
+        await using (declareChannel)
         {
-            await _publishChannel.QueueDeclareAsync(
-                q, durable: true, exclusive: false, autoDelete: false,
+            await declareChannel.QueueDeclareAsync(
+                _mtInjectQueue, durable: true, exclusive: false, autoDelete: false,
                 arguments: null, noWait: false, passive: false,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            if (_mxInjectQueue != _mtInjectQueue)
+                await declareChannel.QueueDeclareAsync(
+                    _mxInjectQueue, durable: true, exclusive: false, autoDelete: false,
+                    arguments: null, noWait: false, passive: false,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            foreach (var q in _captureQueues)
+                await declareChannel.QueueDeclareAsync(
+                    q, durable: true, exclusive: false, autoDelete: false,
+                    arguments: null, noWait: false, passive: false,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+
+        // Build the inject channel pool.
+        _publishPool = Channel.CreateBounded<IChannel>(_injectPoolSize);
+        for (var i = 0; i < _injectPoolSize; i++)
+        {
+            var ch = await _connection.CreateChannelAsync(
+                new CreateChannelOptions(
+                    publisherConfirmationsEnabled: true,
+                    publisherConfirmationTrackingEnabled: true),
+                cancellationToken).ConfigureAwait(false);
+
+            await _publishPool.Writer.WriteAsync(ch, cancellationToken).ConfigureAwait(false);
         }
     }
 
     public async ValueTask PublishAsync(BusMessage message, CancellationToken cancellationToken = default)
     {
-        await _publishLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var ch = await _publishPool!.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var routingKey = message.Format == MessageFormat.Mt ? _mtInjectQueue : _mxInjectQueue;
-            await _publishChannel!.BasicPublishAsync(
+            await ch.BasicPublishAsync(
                 exchange: string.Empty,
                 routingKey: routingKey,
                 mandatory: false,
@@ -116,7 +134,7 @@ public sealed class RabbitMqMessageBus : IMessageBus
         }
         finally
         {
-            _publishLock.Release();
+            await _publishPool.Writer.WriteAsync(ch, CancellationToken.None).ConfigureAwait(false);
         }
     }
 
@@ -177,9 +195,12 @@ public sealed class RabbitMqMessageBus : IMessageBus
     public async ValueTask DisposeAsync()
     {
         _isConnected = false;
-        _publishLock.Dispose();
-        if (_publishChannel is not null)
-            await _publishChannel.DisposeAsync().ConfigureAwait(false);
+        if (_publishPool is not null)
+        {
+            _publishPool.Writer.Complete();
+            await foreach (var ch in _publishPool.Reader.ReadAllAsync())
+                await ch.DisposeAsync().ConfigureAwait(false);
+        }
         if (_connection is not null)
             await _connection.DisposeAsync().ConfigureAwait(false);
     }

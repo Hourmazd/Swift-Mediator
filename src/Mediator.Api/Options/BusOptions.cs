@@ -38,6 +38,9 @@ public sealed class BusOptions
     public string[] ParsedCaptureQueues =>
         CaptureQueue.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
+    [Range(1, 64)]
+    public int RabbitMqInjectPoolSize { get; set; } = 16;
+
     public KafkaOptions Kafka { get; set; } = new();
 
     // Resolved effective providers (not bound from config).
