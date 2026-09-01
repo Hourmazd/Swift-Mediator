@@ -33,6 +33,7 @@ public sealed class RabbitMqBusTests : IAsyncLifetime
         _metrics = new MediatorMetrics(new RequestReplyCorrelator());
         _bus = new RabbitMqMessageBus(
             ConnectionString, _injectQueue, _injectQueue, [_captureQueue],
+            injectPoolSize: 16,
             _metrics, NullLogger<RabbitMqMessageBus>.Instance);
         await _bus.InitializeAsync(CancellationToken.None);
     }
@@ -123,6 +124,7 @@ public sealed class RabbitMqBusTests : IAsyncLifetime
         using var metrics = new MediatorMetrics(new RequestReplyCorrelator());
         await using var bus = new RabbitMqMessageBus(
             ConnectionString, mtQueue, mxQueue, [_captureQueue],
+            injectPoolSize: 16,
             metrics, NullLogger<RabbitMqMessageBus>.Instance);
         await bus.InitializeAsync(CancellationToken.None);
 
