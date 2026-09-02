@@ -26,26 +26,6 @@ services:
         condition: service_healthy
       mediator-10:
         condition: service_healthy
-      mediator-11:
-        condition: service_healthy
-      mediator-12:
-        condition: service_healthy
-      mediator-13:
-        condition: service_healthy
-      mediator-14:
-        condition: service_healthy
-      mediator-15:
-        condition: service_healthy
-      mediator-16:
-        condition: service_healthy
-      mediator-17:
-        condition: service_healthy
-      mediator-18:
-        condition: service_healthy
-      mediator-19:
-        condition: service_healthy
-      mediator-20:
-        condition: service_healthy
     restart: unless-stopped
 
   mediator-1: &mediator
@@ -143,36 +123,6 @@ services:
     <<: *mediator
 
   mediator-10:
-    <<: *mediator
-
-  mediator-11:
-    <<: *mediator
-
-  mediator-12:
-    <<: *mediator
-
-  mediator-13:
-    <<: *mediator
-
-  mediator-14:
-    <<: *mediator
-
-  mediator-15:
-    <<: *mediator
-
-  mediator-16:
-    <<: *mediator
-
-  mediator-17:
-    <<: *mediator
-
-  mediator-18:
-    <<: *mediator
-
-  mediator-19:
-    <<: *mediator
-
-  mediator-20:
     <<: *mediator
 
   redis:
